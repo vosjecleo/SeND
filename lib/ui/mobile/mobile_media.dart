@@ -361,8 +361,13 @@ class _MobileImageState extends State<_MobileImage>
   Widget build(BuildContext context) {
     final screen = MediaQuery.sizeOf(context);
     final attachment = widget.message.attachment!;
-    final width = _decodedDimensions?.width ?? attachment.width;
-    final height = _decodedDimensions?.height ?? attachment.height;
+    final dimensions = inlineImageDimensions(
+      attachment.width,
+      attachment.height,
+      _decodedDimensions,
+    );
+    final width = dimensions.width;
+    final height = dimensions.height;
     final frame = attachment.sticker
         ? mobileMediaFrameSize(
             maxWidth: 128,
@@ -1079,15 +1084,15 @@ class _MobilePlayerState extends State<_MobilePlayer>
     final player = _player;
     final screen = MediaQuery.sizeOf(context);
     final attachment = widget.message.attachment;
-    final frame = mobileMediaFrameSize(
+    final hasNaturalSize =
+        (_naturalWidth ?? 0) > 0 && (_naturalHeight ?? 0) > 0;
+    final frame = fitTimelineMediaFrame(
       maxWidth: min(420, max(120, screen.width - 76)),
       maxHeight: min(520, max(180, screen.height * 0.52)),
-      width: _naturalWidth,
-      height: _naturalHeight,
-      fallbackAspectRatio: mediaAspectRatio(
-        attachment?.width,
-        attachment?.height,
-      ),
+      width: hasNaturalSize ? _naturalWidth : attachment?.width,
+      height: hasNaturalSize ? _naturalHeight : attachment?.height,
+      fallbackAspectRatio: 16 / 9,
+      capAtSourceSize: !widget.fullscreenSurface,
     );
     if (player == null) {
       return SizedBox(

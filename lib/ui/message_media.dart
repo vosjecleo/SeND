@@ -726,16 +726,17 @@ class _AttachmentViewState extends State<_AttachmentView> {
     builder: (context, constraints) {
       _imageBytes ??= _loadImage();
       final screen = MediaQuery.sizeOf(context);
-      final metadataWidth =
-          _decodedDimensions?.width ?? widget.attachment.width;
-      final metadataHeight =
-          _decodedDimensions?.height ?? widget.attachment.height;
+      final dimensions = inlineImageDimensions(
+        widget.attachment.width,
+        widget.attachment.height,
+        _decodedDimensions,
+      );
       final frame = timelineImageFrameSize(
         screen: screen,
         mobile: false,
         availableWidth: constraints.maxWidth,
-        width: metadataWidth,
-        height: metadataHeight,
+        width: dimensions.width,
+        height: dimensions.height,
       );
       return FutureBuilder<Uint8List>(
         future: _imageBytes,
@@ -1214,22 +1215,24 @@ class _InlineVideoState extends State<_InlineVideo> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) => _buildInline(context, constraints),
+  );
+
+  Widget _buildInline(BuildContext context, BoxConstraints constraints) {
     final screen = MediaQuery.sizeOf(context);
-    final maxWidth = screen.width * 0.5;
-    final maxHeight = screen.height * 0.5;
-    final aspectRatio = mediaAspectRatio(
-      _naturalWidth,
-      _naturalHeight,
-      fallback: mediaAspectRatio(
-        widget.attachment.width,
-        widget.attachment.height,
-      ),
+    final hasNaturalSize =
+        (_naturalWidth ?? 0) > 0 && (_naturalHeight ?? 0) > 0;
+    final frame = fitTimelineMediaFrame(
+      maxWidth: screen.width * .5 < constraints.maxWidth
+          ? screen.width * .5
+          : constraints.maxWidth,
+      maxHeight: screen.height * .5,
+      width: hasNaturalSize ? _naturalWidth : widget.attachment.width,
+      height: hasNaturalSize ? _naturalHeight : widget.attachment.height,
+      fallbackAspectRatio: 16 / 9,
+      capAtSourceSize: true,
     );
-    final width = maxWidth / maxHeight > aspectRatio
-        ? maxHeight * aspectRatio
-        : maxWidth;
-    final height = width / aspectRatio;
     final player = _player;
     final controller = _controller;
     final fallback = _fallbackThumbnail == null
@@ -1251,8 +1254,8 @@ class _InlineVideoState extends State<_InlineVideo> {
       widthFactor: 1,
       alignment: Alignment.centerLeft,
       child: Container(
-        width: width,
-        height: height,
+        width: frame.width,
+        height: frame.height,
         clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(borderRadius: BorderRadius.circular(12)),
         child: Stack(

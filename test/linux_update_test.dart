@@ -67,6 +67,21 @@ void main() {
         ],
       );
       expect(
+        linuxPackageInstallArguments(
+          '-linux-arch-x86_64.pkg.tar.zst',
+          '/tmp/a.pkg.tar.zst',
+          replacePreview: true,
+        ),
+        [
+          '--disable-internal-agent',
+          '/usr/bin/pacman',
+          '-U',
+          '--noconfirm',
+          '--',
+          '/tmp/a.pkg.tar.zst',
+        ],
+      );
+      expect(
         () => linuxPackageInstallArguments('unknown', 'a'),
         throwsUnsupportedError,
       );

@@ -7,6 +7,7 @@ import '../models/user_activity.dart';
 import 'activity_candidate.dart';
 import 'activity_discovery.dart';
 import 'activity_artwork_native.dart';
+import 'native_music_sample.dart';
 
 ActivityKind richPresenceKind(Object? type, String? executable) =>
     type == 2 || (executable != null && isSpotifyApplication(executable))
@@ -75,8 +76,8 @@ ActivityCandidate? windowsMusicFromJson(Object? value, {DateTime? now}) {
 
 /// Read the OS media session, never scrape browser/window titles or call a
 /// Spotify service. Fixed PowerShell code; no user strings enter the script.
-Future<ActivityCandidate?> readWindowsMusic() async {
-  if (!Platform.isWindows) return null;
+Future<NativeMusicSample> readWindowsMusic() async {
+  if (!Platform.isWindows) return const NativeMusicSample(null);
   Process? process;
   Timer? deadline;
   try {
@@ -92,17 +93,23 @@ Future<ActivityCandidate?> readWindowsMusic() async {
     await for (final part in process.stdout) {
       if (bytes.length + part.length > 1024 * 1024) {
         process.kill();
-        return null;
+        return const NativeMusicSample.unavailable();
       }
       bytes.addAll(part);
     }
     await errors;
-    if (await process.exitCode != 0 || bytes.isEmpty) return null;
-    return await Isolate.run(
+    if (await process.exitCode != 0) {
+      return const NativeMusicSample.unavailable();
+    }
+    if (bytes.isEmpty) return const NativeMusicSample(null);
+    final candidate = await Isolate.run(
       _DecodeWindowsMusic(utf8.decode(bytes).trim()).call,
     );
+    return candidate == null
+        ? const NativeMusicSample.unavailable()
+        : NativeMusicSample(candidate);
   } catch (_) {
-    return null;
+    return const NativeMusicSample.unavailable();
   } finally {
     deadline?.cancel();
   }
@@ -129,6 +136,8 @@ function Await-SeND($operation,$type) {
 $manager=Await-SeND ($managerType::RequestAsync()) $managerType
 $sessions=@($manager.GetSessions()) | Select-Object -First 8
 $sessions=$sessions | Sort-Object { if($_.GetPlaybackInfo().PlaybackStatus.ToString() -eq 'Playing'){0}else{1} }
+$failed=$false
+$emitted=$false
 foreach($session in $sessions) {
   try {
     $state=$session.GetPlaybackInfo().PlaybackStatus.ToString()
@@ -157,7 +166,9 @@ foreach($session in $sessions) {
       }
     } catch {}
     @{source=$source;title=$media.Title;artist=$media.Artist;type=$type;state=$state;position=($timeline.Position-$timeline.StartTime).TotalMilliseconds;duration=($timeline.EndTime-$timeline.StartTime).TotalMilliseconds;artwork=$art} | ConvertTo-Json -Compress
+    $emitted=$true
     break
-  } catch {}
+  } catch { $failed=$true }
 }
+if($failed -and -not $emitted){exit 2}
 ''';

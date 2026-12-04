@@ -279,7 +279,7 @@ class ProfileStatusBubble extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final fill = Color.alphaBlend(
-      accent.withValues(alpha: .12),
+      accent.withValues(alpha: .06),
       context.deltiecord.elevated,
     );
     final parts = splitProfileStatus(status);
@@ -291,10 +291,10 @@ class ProfileStatusBubble extends StatelessWidget {
     final bubble = Tooltip(
       message: bubbleText,
       child: CustomPaint(
-        painter: _ThoughtBubblePainter(fill, accent.withValues(alpha: .3)),
+        painter: _ThoughtBubblePainter(fill, accent.withValues(alpha: .16)),
         child: Container(
           constraints: const BoxConstraints(maxWidth: 360),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           child: Text.rich(
             custom == null
                 ? colourEmojiTextSpan(
@@ -329,13 +329,13 @@ class ProfileStatusBubble extends StatelessWidget {
         ? bubble
         : InkWell(
             onTap: onEdit,
-            borderRadius: BorderRadius.circular(16),
+            borderRadius: BorderRadius.circular(12),
             child: bubble,
           );
   }
 }
 
-/// Separate, descending dots make the thought trail distinct from the bubble.
+/// The thought trail rises above the capsule toward the avatar.
 class _ThoughtBubblePainter extends CustomPainter {
   const _ThoughtBubblePainter(this.fill, this.outline);
   final Color fill;
@@ -345,15 +345,11 @@ class _ThoughtBubblePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final path = Path()
       ..addRRect(
-        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(16)),
+        RRect.fromRectAndRadius(Offset.zero & size, const Radius.circular(12)),
       );
-    final trailStart = size.height * .68;
     path
-      ..addOval(Rect.fromCircle(center: Offset(-7, trailStart), radius: 4))
-      ..addOval(Rect.fromCircle(center: Offset(-16, trailStart + 5), radius: 3))
-      ..addOval(
-        Rect.fromCircle(center: Offset(-23, trailStart + 9), radius: 2),
-      );
+      ..addOval(Rect.fromCircle(center: const Offset(18, -8.5), radius: 6.5))
+      ..addOval(Rect.fromCircle(center: const Offset(5, -16), radius: 3.5));
     canvas.drawPath(path, Paint()..color = fill);
     canvas.drawPath(
       path,
@@ -423,6 +419,11 @@ class _ProfileHeader extends StatelessWidget {
         // All profile surfaces, including the editor, share this geometry.
         final bannerHeight = constraints.maxWidth / profileBannerAspectRatio;
         final avatarSize = (constraints.maxWidth * .26).clamp(64.0, 124.0);
+        final showsStatus =
+            profile.presence != UserPresence.offline &&
+            profile.statusMessage?.trim().isNotEmpty == true;
+        final textHeight = MediaQuery.textScalerOf(context).scale(13);
+        final statusRoom = 23 + textHeight * 2.5;
         final presenceSize = (avatarSize * .18).clamp(14.0, 20.0) * 1.1;
         final presenceInset =
             (avatarSize / 2 -
@@ -439,7 +440,11 @@ class _ProfileHeader extends StatelessWidget {
                 .clamp(0.0, avatarSize)
                 .toDouble();
         return SizedBox(
-          height: bannerHeight + avatarSize / 2,
+          height:
+              bannerHeight +
+              (showsStatus && statusRoom > avatarSize / 2
+                  ? statusRoom
+                  : avatarSize / 2),
           child: Stack(
             clipBehavior: Clip.none,
             children: [
@@ -478,7 +483,7 @@ class _ProfileHeader extends StatelessWidget {
               ),
               Positioned(
                 left: 16,
-                bottom: 0,
+                top: bannerHeight - avatarSize / 2,
                 child: _viewable(
                   context,
                   AvatarPresence(
@@ -565,12 +570,12 @@ class _ProfileHeader extends StatelessWidget {
               ),
               Positioned(
                 right: 20,
-                left: 28 + avatarSize,
-                top: bannerHeight - avatarSize / 2,
-                height: avatarSize,
-                child:
-                    profile.presence != UserPresence.offline &&
-                        profile.statusMessage?.trim().isNotEmpty == true
+                left: (showsStatus ? 22 : 28) + avatarSize,
+                top: showsStatus
+                    ? bannerHeight + 7
+                    : bannerHeight - avatarSize / 2,
+                height: showsStatus ? null : avatarSize,
+                child: showsStatus
                     ? Align(
                         alignment: Alignment.centerLeft,
                         child: ProfileStatusBubble(

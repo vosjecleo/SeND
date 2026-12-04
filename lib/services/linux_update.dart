@@ -3,6 +3,7 @@ import 'dart:ffi';
 import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
+import '../version.dart';
 import 'appimage_delta.dart';
 import 'private_file_store.dart';
 import 'socks_proxy.dart';
@@ -115,28 +116,31 @@ Future<void> downloadUpdateFile(
 }
 
 /// No shell interpolation, distro guessing or whole-system upgrades.
-List<String> linuxPackageInstallArguments(String suffix, String path) =>
-    switch (suffix) {
-      '-linux-debian-amd64.deb' => [
-        '--disable-internal-agent',
-        '/usr/bin/apt-get',
-        '-y',
-        '--no-remove',
-        'install',
-        '--',
-        path,
-      ],
-      '-linux-arch-x86_64.pkg.tar.zst' => [
-        '--disable-internal-agent',
-        '/usr/bin/pacman',
-        '-U',
-        '--noconfirm',
-        '--needed',
-        '--',
-        path,
-      ],
-      _ => throw UnsupportedError('This package cannot be installed in SeND.'),
-    };
+List<String> linuxPackageInstallArguments(
+  String suffix,
+  String path, {
+  bool replacePreview = deltiecordIsPreview,
+}) => switch (suffix) {
+  '-linux-debian-amd64.deb' => [
+    '--disable-internal-agent',
+    '/usr/bin/apt-get',
+    '-y',
+    '--no-remove',
+    'install',
+    '--',
+    path,
+  ],
+  '-linux-arch-x86_64.pkg.tar.zst' => [
+    '--disable-internal-agent',
+    '/usr/bin/pacman',
+    '-U',
+    '--noconfirm',
+    if (!replacePreview) '--needed',
+    '--',
+    path,
+  ],
+  _ => throw UnsupportedError('This package cannot be installed in SeND.'),
+};
 
 Future<void> fetchLinuxUpdatePayload(
   HttpClient client,

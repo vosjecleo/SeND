@@ -93,6 +93,7 @@ class _QueuedAttachmentPreviewState extends State<QueuedAttachmentPreview> {
                       width: snapshot.data?.width,
                       height: snapshot.data?.height,
                       fallbackAspectRatio: 16 / 9,
+                      capAtSourceSize: true,
                     )
                   : const Size(260, 170);
               return ClipRRect(

@@ -11,8 +11,72 @@ import 'package:deltiecord/services/activity_artwork_native.dart';
 import 'package:deltiecord/services/activity_ipc_native.dart';
 import 'package:deltiecord/services/activity_source_native.dart';
 import 'package:deltiecord/services/lastfm_auth.dart';
+import 'package:deltiecord/services/native_music_sample.dart';
 
 void main() {
+  test(
+    'Steam shortcut remains the fallback ahead of library artwork',
+    () async {
+      final steam = await Directory.systemTemp.createTemp('send-steam-icons-');
+      addTearDown(() => steam.delete(recursive: true));
+      final cache = await Directory(
+        '${steam.path}/appcache/librarycache/730',
+      ).create(recursive: true);
+      final artwork = File('${cache.path}/header.jpg');
+      await artwork.writeAsBytes(
+        img.encodeJpg(img.Image(width: 20, height: 10)),
+      );
+      final shortcut = Uint8List.fromList([1, 2, 3]);
+      final fallback = await loadSteamActivityIcon(
+        steam.path,
+        '730',
+        shortcutIcon: shortcut,
+      );
+      expect(fallback, same(shortcut));
+      expect(
+        await loadSteamActivityIcon(steam.path, '123', shortcutIcon: shortcut),
+        same(shortcut),
+      );
+      await artwork.writeAsBytes([0]);
+      expect(
+        await loadSteamActivityIcon(steam.path, '730', shortcutIcon: shortcut),
+        same(shortcut),
+      );
+    },
+  );
+
+  test('running window icon preserves ARGB and rejects truncated pixels', () {
+    final png = decodeActivityWindowIcon('1, 1, 2151686160');
+    final pixel = img.decodePng(png!)!.getPixel(0, 0);
+    expect([pixel.r, pixel.g, pixel.b, pixel.a], [64, 32, 16, 128]);
+    expect(decodeActivityWindowIcon('2, 2, 4294967295'), isNull);
+  });
+
+  test(
+    'native music survives a short probe failure but not a confirmed stop',
+    () {
+      final time = DateTime(2026);
+      const track = ActivityCandidate(
+        id: 'music:spotify',
+        name: 'Song',
+        kind: ActivityKind.music,
+        mediaSession: true,
+      );
+      final retention = NativeMusicRetention();
+      ActivityCandidate? missing(int seconds) => retention.apply(
+        const NativeMusicSample.unavailable(),
+        now: time.add(Duration(seconds: seconds)),
+      );
+      expect(retention.apply(const NativeMusicSample(track), now: time), track);
+      expect(missing(5), track);
+      expect(missing(14), track);
+      expect(missing(15), isNull);
+      expect(retention.apply(const NativeMusicSample(track), now: time), track);
+      expect(retention.apply(const NativeMusicSample(null), now: time), isNull);
+      expect(missing(5), isNull);
+    },
+  );
+
   test('Steam utilities and standalone overlays are opt-in, not automatic', () {
     const allow = ActivityRule(name: 'Overlay', kind: ActivityKind.application);
     for (final app in const [
@@ -37,6 +101,17 @@ void main() {
         name: 'Overlay',
         kind: ActivityKind.application,
       ),
+      ActivityCandidate(
+        id: '/runtime/proton',
+        name: 'Compatibility tool',
+        steamAppId: '1493710',
+        kind: ActivityKind.game,
+      ),
+      ActivityCandidate(
+        id: '/games/runtime',
+        name: 'Proton Experimental',
+        kind: ActivityKind.game,
+      ),
     ]) {
       expect(allowsActivitySharing(app, null), isFalse, reason: app.name);
       expect(allowsActivitySharing(app, allow), isTrue);
@@ -59,6 +134,7 @@ void main() {
     () {
       expect(steamActivityKind('3256420'), ActivityKind.application);
       expect(steamActivityKind('431960'), ActivityKind.application);
+      expect(steamActivityKind('1493710'), ActivityKind.application);
       expect(steamActivityKind('240'), ActivityKind.game);
     },
   );
@@ -160,6 +236,92 @@ void main() {
     expect(games.single.name, 'Unknown');
     expect(games.single.kind, isNull);
   });
+  test('standalone Windows apps can be approved without a visible window', () {
+    const game = r'D:\Standalone\Example.exe';
+    const saved = r'd:\standalone\EXAMPLE.exe';
+    const rows = [
+      {'id': game, 'name': 'Example'},
+      {'id': r'C:\Windows\System32\example.exe', 'name': 'System app'},
+    ];
+    final unknown = classifyWindowsActivitySnapshot(rows, [], {}).single;
+    expect(unknown.id, game);
+    expect(unknown.manualDiscovery, isTrue);
+    expect(allowsActivitySharing(unknown, null), isFalse);
+    const rule = ActivityRule(name: 'Example', kind: ActivityKind.game);
+    final known = classifyWindowsActivitySnapshot(rows, [], {
+      saved: rule,
+    }).single;
+    expect(known.id, saved);
+    expect(known.manualDiscovery, isFalse);
+    expect(sharedActivityKind(known, rule), ActivityKind.game);
+    expect(allowsActivitySharing(known, rule), isTrue);
+  });
+  test(
+    'standalone Wine games resolve to a host executable, not Wine itself',
+    () {
+      final executable = wineProgramArgument([
+        '/usr/bin/wine64',
+        r'D:\Standalone\Game.exe',
+        '--some-option',
+      ]);
+      expect(executable, 'D:/Standalone/Game.exe');
+      expect(
+        wineHostExecutable(
+          executable!,
+          cwd: '/tmp',
+          driveRoot: (_) => '/mnt/games',
+        ),
+        '/mnt/games/Standalone/Game.exe',
+      );
+      expect(
+        wineHostExecutable(
+          r'Z:\home\me\Games\Other.exe',
+          cwd: null,
+          driveRoot: (_) => null,
+        ),
+        '/home/me/Games/Other.exe',
+      );
+      expect(
+        wineHostExecutable(
+          'Game.exe',
+          cwd: '/home/me/game',
+          driveRoot: (_) => null,
+        ),
+        '/home/me/game/Game.exe',
+      );
+      expect(
+        wineHostExecutable(
+          r'D:\Standalone\Game.exe',
+          cwd: '/tmp',
+          driveRoot: (_) => null,
+        ),
+        isNull,
+      );
+      expect(
+        wineHostExecutable(
+          r'D:\..\Game.exe',
+          cwd: '/tmp',
+          driveRoot: (_) => '/mnt/games',
+        ),
+        isNull,
+      );
+      expect(
+        wineProgramArgument(['wine', 'winedevice.exe', 'Game.exe']),
+        isNull,
+      );
+    },
+  );
+  test(
+    'Linux lists a running executable with no catalogue entry or rule',
+    () async {
+      final path = File(Platform.resolvedExecutable).resolveSymbolicLinksSync();
+      final scan = await const ActivityProcessScan([], {}).call();
+      final local = scan.singleWhere((item) => item.id == path);
+      expect(local.manualDiscovery, isTrue);
+      expect(allowsActivitySharing(local, null), isFalse);
+    },
+    skip: !Platform.isLinux,
+  );
   test('Windows snapshot keeps Steam and existing overrides without icons', () {
     const java = r'C:\Runtime\bin\javaw.exe';
     const optOut = ActivityRule(
@@ -191,6 +353,29 @@ void main() {
     expect(games.first.steamAppId, '123');
     expect(games.last.id, java);
     expect(allowsActivitySharing(games.last, optOut), isFalse);
+  });
+  test('publishes the focused program without letting utilities take over', () {
+    const game = ActivityCandidate(
+      id: 'cs2',
+      name: 'Counter-Strike 2',
+      kind: ActivityKind.game,
+      priority: 60,
+    );
+    const focused = ActivityCandidate(
+      id: 'editor',
+      name: 'Editor',
+      kind: ActivityKind.application,
+      priority: focusedActivityPriority,
+    );
+    const wallpaper = ActivityCandidate(
+      id: 'wallpaper64.exe',
+      name: 'Wallpaper Engine',
+      kind: ActivityKind.application,
+      priority: focusedActivityPriority + 60,
+    );
+    expect(selectProgramActivity([wallpaper, game, focused], {}), focused);
+    expect(selectProgramActivity([wallpaper, game], {}), game);
+    expect(selectProgramActivity([wallpaper], {}), wallpaper);
   });
   test(
     'real game window outranks sibling processes; helper names excluded',

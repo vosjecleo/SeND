@@ -44,7 +44,13 @@ void main() {
           );
         } else {
           expect(island, findsNothing);
-          expect(find.byType(ProfileStatusBubble), findsOneWidget);
+          final bubble = find.byType(ProfileStatusBubble);
+          final banner = find.byKey(const ValueKey('profile-banner'));
+          expect(bubble, findsOneWidget);
+          expect(
+            tester.getRect(bubble).top - tester.getRect(banner).bottom,
+            closeTo(7, .01),
+          );
         }
       }
     }
@@ -91,7 +97,7 @@ void main() {
       expect(short.width, lessThan(60));
       expect(longer.width, greaterThan(short.width));
       final avatarSize = (width * .26).clamp(64.0, 124.0);
-      expect(longer.width, lessThanOrEqualTo(width - 28 - avatarSize - 20));
+      expect(longer.width, lessThanOrEqualTo(width - 22 - avatarSize - 20));
       expect(tester.takeException(), isNull);
     }
   });

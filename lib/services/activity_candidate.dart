@@ -15,6 +15,7 @@ class ActivityCandidate {
     this.steamAppId,
     this.priority = 0,
     this.mediaSession = false,
+    this.manualDiscovery = false,
   });
   final String id, name, details;
   final ActivityKind? kind;
@@ -28,4 +29,7 @@ class ActivityCandidate {
 
   /// A track observed through the OS media session, not merely a process.
   final bool mediaSession;
+
+  /// A running program listed locally for manual classification only.
+  final bool manualDiscovery;
 }

@@ -47,6 +47,7 @@ class ActivitySettingsPanel extends StatefulWidget {
 
 class _ActivitySettingsPanelState extends State<ActivitySettingsPanel> {
   bool _saving = false;
+  bool _showOtherPrograms = false;
   Future<void> save(ActivitySettings value) async {
     setState(() => _saving = true);
     try {
@@ -362,20 +363,45 @@ class _ActivitySettingsPanelState extends State<ActivitySettingsPanel> {
               'No apps detected. Open the game or add its executable.',
             ),
           ),
+        if (backend.supportsActivityDetection &&
+            candidates.values.any((item) => item.manualDiscovery))
+          TextButton.icon(
+            onPressed: () =>
+                setState(() => _showOtherPrograms = !_showOtherPrograms),
+            icon: Icon(
+              _showOtherPrograms ? Icons.expand_less : Icons.expand_more,
+            ),
+            label: Text(
+              _showOtherPrograms
+                  ? 'Hide other running programs'
+                  : 'Show other running programs',
+            ),
+          ),
         for (final item
             in backend.supportsActivityDetection
-                ? candidates.values
+                ? candidates.values.where(
+                    (item) => _showOtherPrograms || !item.manualDiscovery,
+                  )
                 : <ActivityCandidate>[])
           ListTile(
             contentPadding: EdgeInsets.zero,
             leading: item.iconBytes == null
                 ? const Icon(Icons.apps)
                 : Image.memory(item.iconBytes!, width: 32, height: 32),
-            title: Text(
-              sharedActivityName(item, settings.rules[item.id]),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+            title: item.manualDiscovery
+                ? Tooltip(
+                    message: item.id,
+                    child: Text(
+                      sharedActivityName(item, settings.rules[item.id]),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  )
+                : Text(
+                    sharedActivityName(item, settings.rules[item.id]),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
             subtitle: Text(
               activitySharingHint(
                 item,

@@ -24,6 +24,35 @@ class NoDesktop extends DesktopActivitySource {
   Future<void> dispose() async {}
 }
 
+class _StandaloneBackend extends FakeBackend {
+  static const id = '/mnt/games/Example.exe';
+  ActivitySettings _settings = const ActivitySettings(
+    detect: true,
+    share: true,
+  );
+
+  @override
+  bool get supportsActivityDetection => true;
+
+  @override
+  ActivitySettings get activitySettings => _settings;
+
+  @override
+  List<ActivityCandidate> get detectedApplications => [
+    ActivityCandidate(
+      id: id,
+      name: 'Standalone game',
+      manualDiscovery: !_settings.rules.containsKey(id),
+    ),
+  ];
+
+  @override
+  Future<void> updateActivitySettings(ActivitySettings value) async {
+    _settings = value;
+    notifyListeners();
+  }
+}
+
 class MusicFeed extends LastFmActivitySource {
   int reads = 0;
   @override
@@ -182,6 +211,37 @@ void main() {
     expect(find.text('Connect Last.fm'), findsOneWidget);
     expect(find.text('Add program'), findsNothing);
     expect(find.text('Detect games and music on this device'), findsNothing);
+  });
+
+  testWidgets('other running programs require explicit approval as games', (
+    tester,
+  ) async {
+    final backend = _StandaloneBackend();
+    addTearDown(backend.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ActivitySettingsPanel(backend: backend),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('Standalone game'), findsNothing);
+    final reveal = find.text('Show other running programs');
+    await tester.ensureVisible(reveal);
+    await tester.tap(reveal);
+    await tester.pumpAndSettle();
+    final game = find.text('Standalone game');
+    await tester.ensureVisible(game);
+    expect(backend.activitySettings.rules, isEmpty);
+    await tester.tap(game);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Allow'));
+    await tester.pumpAndSettle();
+    final rule = backend.activitySettings.rules[_StandaloneBackend.id]!;
+    expect(rule.kind, ActivityKind.game);
+    expect(rule.allowed, isTrue);
   });
 
   testWidgets('desktop activity reporter covers popup routes', (tester) async {

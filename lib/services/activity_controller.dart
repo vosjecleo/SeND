@@ -23,6 +23,7 @@ class ActivityController extends ChangeNotifier {
     required this.canShare,
     this.canView,
     this.isForeground,
+    this.activeConversationPeer,
     this.publicLastFmApproved = lastFmPublicDisplayApproved,
     LastFmActivitySource? lastFm,
     LastFmActivitySource? libreFm,
@@ -33,6 +34,7 @@ class ActivityController extends ChangeNotifier {
     this.readInterval = const Duration(seconds: 40),
     this.visibleReadInterval = const Duration(seconds: 20),
     this.exposureFreshness = const Duration(seconds: 5),
+    this.renewalLead = const Duration(seconds: 30),
     Duration readStartDelay = Duration.zero,
   }) : _source = source ?? DesktopActivitySource(),
        _lastFm = lastFm ?? LastFmActivitySource(),
@@ -48,6 +50,9 @@ class ActivityController extends ChangeNotifier {
   final bool Function() canShare;
   final bool Function(String)? canView;
   final bool Function()? isForeground;
+
+  /// An open DM's peer, independent of the subtitle's layout or input focus.
+  final String? Function()? activeConversationPeer;
   final bool publicLastFmApproved;
   final LastFmActivitySource _lastFm;
   final LastFmActivitySource _libreFm;
@@ -57,14 +62,16 @@ class ActivityController extends ChangeNotifier {
   final DesktopActivitySource _source;
   final FlutterSecureStorage _storage;
   final Duration pollInterval, heartbeat, readInterval, visibleReadInterval;
-  final Duration exposureFreshness;
+  final Duration exposureFreshness, renewalLead;
   final _seen = <String, DateTime>{};
   final _watchers = <String, Set<bool Function()>>{};
   final _visibleWatchIds = <String>{};
+  String? _lastActivePeer;
   final _historyWatch = <String>{};
   final _fetched = <String, DateTime>{};
+  final _liveExpiry = <String, DateTime>{};
   final _observedOnline = <String, bool>{};
-  final _mobileRetry = <String, DateTime>{};
+  final _earlyRetry = <String, DateTime>{};
   final _records = <String, Map<String, Object?>>{};
   final _icons = <String, Uri>{};
   Map<String, Object?>? _local;
@@ -120,12 +127,15 @@ class ActivityController extends ChangeNotifier {
     final online = _visible(id);
     if (_observedOnline[id] != online) {
       _fetched.remove(id);
-      _mobileRetry.remove(id);
+      _earlyRetry.remove(id);
     }
     _observedOnline[id] = online;
     _seen.remove(id);
     _seen[id] = DateTime.now();
-    if (_seen.length > 64) _seen.remove(_seen.keys.first);
+    if (_seen.length > 64) {
+      final active = activeConversationPeer?.call();
+      _seen.remove(_seen.keys.firstWhere((other) => other != active));
+    }
     if (_foreground && !_fetched.containsKey(id) && !_reading) {
       _scheduleRead();
     }
@@ -238,9 +248,32 @@ class ActivityController extends ChangeNotifier {
   }
 
   Duration _readCadence(String id) =>
-      visibleReadInterval < readInterval && _watchedVisible(id)
+      visibleReadInterval < readInterval &&
+          (id == activeConversationPeer?.call() || _watchedVisible(id))
       ? visibleReadInterval
       : readInterval;
+
+  bool _renewalDue(String id, DateTime now) {
+    final expiry = _liveExpiry[id];
+    return expiry != null &&
+        _visibleWatchIds.contains(id) &&
+        !now.add(renewalLead).isBefore(expiry);
+  }
+
+  void _recordLiveExpiry(String id) {
+    DateTime? earliest;
+    for (final activity in _combined(id).live) {
+      if (earliest == null || activity.expiresAt.isBefore(earliest)) {
+        earliest = activity.expiresAt;
+      }
+    }
+    if (earliest == null) {
+      _liveExpiry.remove(id);
+    } else {
+      _liveExpiry[id] = earliest;
+    }
+  }
+
   LastFmTrack? lastFmRecentFor(String id) {
     _historyWatch.add(id);
     _observe(id);
@@ -283,7 +316,8 @@ class ActivityController extends ChangeNotifier {
     for (final entry in _records.entries) {
       if (!_visible(entry.key)) {
         if (_observedOnline[entry.key] != false) _fetched.remove(entry.key);
-        _mobileRetry.remove(entry.key);
+        _earlyRetry.remove(entry.key);
+        _liveExpiry.remove(entry.key);
         _observedOnline[entry.key] = false;
         entry.value.removeWhere(
           (key, _) => !key.startsWith(lastFmHistoryPrefix),
@@ -319,11 +353,20 @@ class ActivityController extends ChangeNotifier {
       final digest = sha256.convert(chosen.iconBytes!).toString();
       icon = _icons[digest];
       if (icon == null) {
-        icon = await upload(
-          chosen.iconBytes!,
-        ).timeout(const Duration(seconds: 10));
-        if (_icons.length >= 32) _icons.remove(_icons.keys.first);
-        _icons[digest] = icon;
+        try {
+          icon = await upload(
+            chosen.iconBytes!,
+          ).timeout(const Duration(seconds: 10));
+          if (_icons.length >= 32) _icons.remove(_icons.keys.first);
+          _icons[digest] = icon;
+        } catch (_) {
+          // An optional image must not block a renewal of the activity itself.
+          if (previous?.kind == kind &&
+              previous?.name == name &&
+              previous?.details == chosen.details) {
+            icon = previous?.icon;
+          }
+        }
       }
     }
     return UserActivity(
@@ -438,13 +481,7 @@ class ActivityController extends ChangeNotifier {
       final eligible = settings.share && canShare()
           ? candidates.where(_eligible).toList()
           : <ActivityCandidate>[];
-      final program = eligible
-          .where(
-            (c) =>
-                sharedActivityKind(c, settings.rules[c.id]) !=
-                ActivityKind.music,
-          )
-          .firstOrNull;
+      final program = selectProgramActivity(eligible, settings.rules);
       final musicCandidates = eligible.where(
         (c) =>
             sharedActivityKind(c, settings.rules[c.id]) == ActivityKind.music,
@@ -604,6 +641,15 @@ class ActivityController extends ChangeNotifier {
     _readDone = Completer<void>();
     final now = DateTime.now();
     try {
+      final active = activeConversationPeer?.call();
+      final previousActive = _lastActivePeer;
+      if (previousActive != null && previousActive != active) {
+        _visibleWatchIds.remove(previousActive);
+        if (!_watchers.containsKey(previousActive) &&
+            !_historyWatch.contains(previousActive)) {
+          _seen.remove(previousActive);
+        }
+      }
       _seen.removeWhere(
         (_, at) => now.difference(at) > const Duration(minutes: 2),
       );
@@ -620,24 +666,43 @@ class ActivityController extends ChangeNotifier {
             _visibleWatchIds.remove(id);
           }
         }
+        if (active != null && _visible(active)) {
+          if (active != _lastActivePeer) _expireExposedSample(active);
+          _visibleWatchIds.add(active);
+          _observe(active);
+          _lastActivePeer = active;
+        } else {
+          _lastActivePeer = null;
+        }
       }
       _historyWatch.removeWhere((id) => !_seen.containsKey(id));
       final users = _seen.keys
           .where(
             (id) =>
                 _foreground &&
-                (_historyWatch.contains(id) ||
+                (id == active ||
+                    _historyWatch.contains(id) ||
                     !_watchers.containsKey(id) ||
                     _watchedVisible(id)) &&
                 (_visible(id) || _historyWatch.contains(id)) &&
                 !now.isBefore(_readAfter) &&
                 (_readRetry[id] == null || !now.isBefore(_readRetry[id]!)) &&
                 (_fetched[id] == null ||
-                    (_mobileRetry[id]?.isAfter(now) == false) ||
+                    (_earlyRetry[id]?.isAfter(now) == false) ||
+                    (_renewalDue(id, now) &&
+                        now.difference(_fetched[id]!) >= pollInterval) ||
                     now.difference(_fetched[id]!) >= _readCadence(id)),
           )
           .toList();
       users.sort((a, b) {
+        if (a == active && b != active) return -1;
+        if (b == active && a != active) return 1;
+        final aDue = _renewalDue(a, now), bDue = _renewalDue(b, now);
+        if (aDue != bDue) return aDue ? -1 : 1;
+        if (aDue) {
+          final expiryOrder = _liveExpiry[a]!.compareTo(_liveExpiry[b]!);
+          if (expiryOrder != 0) return expiryOrder;
+        }
         final priority =
             (_historyWatchers.containsKey(b) ? 1 : 0) -
             (_historyWatchers.containsKey(a) ? 1 : 0);
@@ -649,14 +714,15 @@ class ActivityController extends ChangeNotifier {
       });
       Future<void> fetch(String id) async {
         if (_dead || !_foreground) return;
-        if (!_historyWatch.contains(id) &&
+        if (id != activeConversationPeer?.call() &&
+            !_historyWatch.contains(id) &&
             _watchers.containsKey(id) &&
             !_watchedVisible(id)) {
           return;
         }
         if (!_visible(id) && !_historyWatch.contains(id)) return;
         final firstRead = !_fetched.containsKey(id);
-        _mobileRetry.remove(id);
+        _earlyRetry.remove(id);
         try {
           final response = await read(id).timeout(const Duration(seconds: 8));
           _fetched[id] = DateTime.now();
@@ -664,9 +730,12 @@ class ActivityController extends ChangeNotifier {
           if (!_dead &&
               _foreground &&
               (_visible(id) || _historyWatch.contains(id))) {
-            _records[id] = response is Map && response['devices'] is Map
+            final lastExpiry = _liveExpiry[id];
+            final records = _records[id] =
+                response is Map && response['devices'] is Map
                 ? Map<String, Object?>.from(response['devices'] as Map)
                 : {activityProfileField: response};
+            _recordLiveExpiry(id);
             if (!_visible(id)) {
               _records[id]!.removeWhere(
                 (key, _) => !key.startsWith(lastFmHistoryPrefix),
@@ -676,17 +745,39 @@ class ActivityController extends ChangeNotifier {
                 !_combined(id).mobileOnline) {
               // Matrix Online can arrive before the phone writes its profile
               // field. Retry once, then return to the ordinary polling cadence.
-              _mobileRetry[id] = DateTime.now().add(const Duration(seconds: 5));
+              _earlyRetry[id] = DateTime.now().add(const Duration(seconds: 5));
             }
+            if (lastExpiry != null &&
+                !_liveExpiry.containsKey(id) &&
+                _visibleWatchIds.contains(id) &&
+                records.entries.any(
+                  (entry) =>
+                      (entry.key == activityProfileField ||
+                          entry.key.startsWith(activityDevicePrefix)) &&
+                      entry.value is Map &&
+                      (entry.value as Map)['expires_at'] ==
+                          lastExpiry.millisecondsSinceEpoch,
+                )) {
+              // The same lease expired in transit. Try once more promptly,
+              // but never extend the old lease or mask an explicit removal.
+              _earlyRetry[id] = DateTime.now().add(pollInterval);
+            }
+            // A slow sibling in the batch must not delay a visible update,
+            // including Home rows when there is no open conversation.
+            if (_visibleWatchIds.contains(id)) _notifyReadChanges();
           }
         } on ActivityServiceError catch (error) {
           if (error.code == 'M_NOT_FOUND') {
             _fetched[id] = DateTime.now();
             _records.remove(id);
+            _liveExpiry.remove(id);
             return;
           }
           _readRetry[id] = DateTime.now().add(
-            error.retryAfter ?? const Duration(seconds: 10),
+            error.retryAfter ??
+                (error.code == 'STALE_PROFILE' && _renewalDue(id, now)
+                    ? pollInterval
+                    : const Duration(seconds: 10)),
           );
           if (error.code == 'M_LIMIT_EXCEEDED') {
             _readAfter = _readRetry[id]!;
@@ -703,10 +794,11 @@ class ActivityController extends ChangeNotifier {
         _notifyReadChanges();
       }
       _records.removeWhere((id, _) => !_seen.containsKey(id));
+      _liveExpiry.removeWhere((id, _) => !_seen.containsKey(id));
       _fetched.removeWhere((id, _) => !_seen.containsKey(id));
       _observedOnline.removeWhere((id, _) => !_seen.containsKey(id));
       _readRetry.removeWhere((id, _) => !_seen.containsKey(id));
-      _mobileRetry.removeWhere((id, _) => !_seen.containsKey(id));
+      _earlyRetry.removeWhere((id, _) => !_seen.containsKey(id));
     } finally {
       _reading = false;
       _readDone?.complete();

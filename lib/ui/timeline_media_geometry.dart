@@ -11,16 +11,39 @@ Size fitTimelineMediaFrame({
   int? width,
   int? height,
   double fallbackAspectRatio = 3 / 4,
+  bool capAtSourceSize = false,
 }) {
-  final ratio = width != null && height != null && width > 0 && height > 0
-      ? width / height
-      : fallbackAspectRatio;
-  final aspect = ratio.isFinite
-      ? ratio.clamp(.25, 4).toDouble()
-      : fallbackAspectRatio;
+  final known = width != null && height != null && width > 0 && height > 0;
+  if (known && capAtSourceSize) {
+    // Flutter lays out in logical pixels; display scaling is applied later.
+    final scale = min(1.0, min(maxWidth / width, maxHeight / height));
+    return Size(width * scale, height * scale);
+  }
+  final ratio = known ? width / height : fallbackAspectRatio;
+  final aspect = ratio.clamp(.25, 4).toDouble();
   return maxWidth / maxHeight > aspect
       ? Size(maxHeight * aspect, maxHeight)
       : Size(maxWidth, maxWidth / aspect);
+}
+
+/// Keep original metadata for a downsampled thumbnail with the same shape.
+/// A differently shaped preview instead uses its own dimensions so the inline
+/// frame doesn't letterbox it against stale metadata.
+({int? width, int? height}) inlineImageDimensions(
+  int? width,
+  int? height,
+  ({int width, int height})? decoded,
+) {
+  if (decoded != null &&
+      (width == null ||
+          height == null ||
+          width <= 0 ||
+          height <= 0 ||
+          (width / height / (decoded.width / decoded.height) - 1).abs() >
+              .01)) {
+    return decoded;
+  }
+  return (width: width, height: height);
 }
 
 /// Pending and delivered images reserve the same timeline rectangle.
@@ -41,4 +64,5 @@ Size timelineImageFrameSize({
       : min(520, screen.height * .5),
   width: width,
   height: height,
+  capAtSourceSize: true,
 );

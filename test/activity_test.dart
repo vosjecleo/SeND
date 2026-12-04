@@ -39,6 +39,49 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
   test(
+    'desktop renews native music unfocused even when artwork cannot upload',
+    () async {
+      final source = Source()
+        ..values = [
+          ActivityCandidate(
+            id: 'music:spotify',
+            name: 'A track',
+            kind: ActivityKind.music,
+            mediaSession: true,
+            iconBytes: Uint8List.fromList([1, 2, 3]),
+          ),
+        ];
+      final writes = <UserActivity?>[];
+      final renewed = Completer<void>();
+      final controller = ActivityController(
+        userId: '@background:test',
+        source: source,
+        isForeground: () => false,
+        canShare: () => true,
+        read: (_) async => null,
+        write: (value) async {
+          writes.add(value);
+          if (writes.length == 2) renewed.complete();
+        },
+        upload: (_) async => throw StateError('Artwork unavailable'),
+        heartbeat: const Duration(milliseconds: 60),
+        pollInterval: const Duration(milliseconds: 20),
+      );
+      addTearDown(controller.close);
+      await controller.start();
+      await controller.update(
+        const ActivitySettings(detect: true, share: true),
+      );
+      await renewed.future.timeout(const Duration(seconds: 2));
+      expect(writes, hasLength(greaterThanOrEqualTo(2)));
+      expect(writes.every((value) => value?.name == 'A track'), isTrue);
+      expect(writes[1]!.expiresAt.isAfter(writes[0]!.expiresAt), isTrue);
+      await controller.update(controller.settings.copyWith(share: false));
+      expect(writes.last, isNull);
+    },
+  );
+
+  test(
     'Spotify process and Steam utilities stay private, real Spotify tracks stay music',
     () async {
       const spotify = r'C:\Users\me\Spotify\Spotify.exe';

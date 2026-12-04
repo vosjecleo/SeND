@@ -312,10 +312,19 @@ class MatrixBackend extends ChatBackend {
       deviceId: client.deviceID!,
       read: (id) async {
         try {
-          final fields = (await client.getUserProfile(
+          final requestedAt = DateTime.now();
+          final profile = await client.getUserProfile(
             id,
             maxCacheAge: Duration.zero,
-          )).additionalProperties;
+            timeout: const Duration(seconds: 6),
+          );
+          // The SDK may return a cached profile after a network error even
+          // with maxCacheAge zero. It must not replace live activity or reset
+          // the successful-read cadence.
+          if (profile.updated.isBefore(requestedAt)) {
+            throw const ActivityServiceError('STALE_PROFILE');
+          }
+          final fields = profile.additionalProperties;
           return {
             'devices': {
               for (final entry in fields.entries)
@@ -374,6 +383,8 @@ class MatrixBackend extends ChatBackend {
       canShare: () => _activityVisibleFor(ownId),
       canView: _activityVisibleFor,
       isForeground: () => _mayRefreshActivity,
+      activeConversationPeer: () =>
+          _conversationVisible ? _selectedRoomSummary?.directUserId : null,
     );
     _activities = controller;
     for (final entry in _activityInterests.entries) {
@@ -2151,6 +2162,10 @@ class MatrixBackend extends ChatBackend {
   void setConversationVisible(bool visible) {
     final changed = _conversationVisible != visible;
     _conversationVisible = visible;
+    if (changed && visible && _mayRefreshActivity) {
+      final peer = _selectedRoomSummary?.directUserId;
+      if (peer != null) _activities?.refreshVisibleUser(peer);
+    }
     if (changed && _applicationForeground && _client?.isLogged() == true) {
       unawaited(_refreshVisiblePresence());
       unawaited(

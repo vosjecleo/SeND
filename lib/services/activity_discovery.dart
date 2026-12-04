@@ -1,9 +1,11 @@
 import 'activity_candidate.dart';
 import '../models/user_activity.dart';
 
-// Steam also distributes utilities, not just games.
+// Steam also distributes utilities and compatibility tools, not just games.
+const _manualSteamAppIds = {'431960', '3256420', '1493710'};
+
 ActivityKind steamActivityKind(String? appId) =>
-    const {'431960', '3256420'}.contains(appId)
+    _manualSteamAppIds.contains(appId)
     ? ActivityKind.application
     : ActivityKind.game;
 
@@ -16,7 +18,7 @@ bool isSpotifyCandidate(ActivityCandidate candidate) =>
     isSpotifyActivityIdentity(candidate.name);
 
 bool isManualActivityUtility(ActivityCandidate candidate) {
-  if (const {'431960', '3256420'}.contains(candidate.steamAppId)) return true;
+  if (_manualSteamAppIds.contains(candidate.steamAppId)) return true;
   bool utility(String value) =>
       const {
         'wallpaperengine',
@@ -25,6 +27,7 @@ bool isManualActivityUtility(ActivityCandidate candidate) {
         'simplesight',
         'crosshairx',
         'crosshairv2',
+        'protonexperimental',
       }.contains(
         value
             .toLowerCase()
@@ -38,7 +41,9 @@ bool isManualActivityUtility(ActivityCandidate candidate) {
 bool allowsActivitySharing(ActivityCandidate candidate, ActivityRule? rule) {
   if (isSpotifyCandidate(candidate) && !candidate.mediaSession) return false;
   return rule?.allowed ??
-      (candidate.kind != null && !isManualActivityUtility(candidate));
+      (!candidate.manualDiscovery &&
+          candidate.kind != null &&
+          !isManualActivityUtility(candidate));
 }
 
 ActivityKind? sharedActivityKind(
@@ -114,10 +119,7 @@ class WindowsGameIndex {
   final _executables = <String, ActivityCandidate>{};
 
   static String _key(String path) {
-    final key = normalizeActivityPath(path).toLowerCase();
-    if (key.startsWith('//?/unc/')) return '//${key.substring(8)}';
-    if (RegExp(r'^//\?/[a-z]:/').hasMatch(key)) return key.substring(4);
-    return key;
+    return windowsActivityPathKey(path);
   }
 
   ActivityCandidate? match(String executable, {required bool window}) {
@@ -138,6 +140,42 @@ class WindowsGameIndex {
     return _executables[key] ??
         (window || directory?.steamAppId != null ? directory : null);
   }
+}
+
+String windowsActivityPathKey(String path) {
+  final key = normalizeActivityPath(path).toLowerCase();
+  if (key.startsWith('//?/unc/')) return '//${key.substring(8)}';
+  if (RegExp(r'^//\?/[a-z]:/').hasMatch(key)) return key.substring(4);
+  return key;
+}
+
+// Shared by the native probes and the publisher. Focus outranks all of the
+// background process evidence combined.
+const focusedActivityPriority = 100;
+
+ActivityCandidate? selectProgramActivity(
+  Iterable<ActivityCandidate> eligible,
+  Map<String, ActivityRule> rules,
+) {
+  int score(ActivityCandidate candidate) {
+    final kind = sharedActivityKind(candidate, rules[candidate.id]);
+    // Explicitly allowed utilities can still share, but should never replace
+    // a game or another application just because their process is always up.
+    if (isManualActivityUtility(candidate)) return -1;
+    return candidate.priority +
+        (kind == ActivityKind.game ? focusedActivityPriority : 0) +
+        (candidate.priority >= focusedActivityPriority
+            ? focusedActivityPriority
+            : 0);
+  }
+
+  ActivityCandidate? best;
+  for (final candidate in eligible) {
+    final kind = sharedActivityKind(candidate, rules[candidate.id]);
+    if (kind == null || kind == ActivityKind.music) continue;
+    if (best == null || score(candidate) > score(best)) best = candidate;
+  }
+  return best;
 }
 
 /// Ranking is local only. Prefer a game's real window and retain deterministic

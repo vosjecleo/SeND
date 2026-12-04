@@ -33,6 +33,141 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
 
+  test('Home row retries a late renewal without reopening its DM', () async {
+    const peer = '@home:test';
+    var reads = 0;
+    DateTime? expiry;
+    final lateRead = Completer<void>();
+    final renewed = Completer<void>();
+    final controller = ActivityController(
+      userId: '@self:test',
+      source: _Source(),
+      read: (_) async {
+        switch (++reads) {
+          case 1:
+            expiry = DateTime.now().add(const Duration(milliseconds: 700));
+          case 2:
+            await Future<void>.delayed(
+              expiry!.difference(DateTime.now()) +
+                  const Duration(milliseconds: 25),
+            );
+            lateRead.complete();
+          default:
+            expiry = DateTime.now().add(const Duration(seconds: 5));
+        }
+        return UserActivity(
+          name: reads < 3 ? 'Original activity' : 'Renewed activity',
+          kind: ActivityKind.game,
+          expiresAt: expiry!,
+        ).toJson();
+      },
+      write: (_) async {},
+      upload: (_) async => Uri.parse('mxc://test/icon'),
+      canShare: () => false,
+      pollInterval: const Duration(milliseconds: 45),
+      readInterval: const Duration(days: 1),
+      visibleReadInterval: const Duration(days: 1),
+      renewalLead: const Duration(milliseconds: 320),
+    );
+    addTearDown(controller.close);
+    controller.watchUser(peer, () => true);
+    controller.addListener(() {
+      if (reads >= 3 &&
+          !renewed.isCompleted &&
+          controller.activityFor(peer)?.name == 'Renewed activity') {
+        renewed.complete();
+      }
+    });
+    await controller.start();
+    await lateRead.future.timeout(const Duration(seconds: 3));
+    expect(controller.activityFor(peer), isNull);
+    await renewed.future.timeout(const Duration(seconds: 2));
+    expect(reads, 3);
+  });
+
+  test(
+    'open DM renews even when subtitle visibility check misses it',
+    () async {
+      const peer = '@selected:test';
+      var surfaceVisible = true;
+      var reads = 0;
+      final renewed = Completer<void>();
+      final controller = ActivityController(
+        userId: '@self:test',
+        source: _Source(),
+        read: (id) async {
+          expect(id, peer);
+          if (++reads == 2) renewed.complete();
+          return UserActivity(
+            name: 'Still playing',
+            kind: ActivityKind.game,
+            expiresAt: DateTime.now().add(const Duration(milliseconds: 800)),
+          ).toJson();
+        },
+        write: (_) async {},
+        upload: (_) async => Uri.parse('mxc://test/icon'),
+        canShare: () => false,
+        activeConversationPeer: () => peer,
+        isForeground: () => surfaceVisible,
+        readInterval: const Duration(days: 1),
+        visibleReadInterval: const Duration(days: 1),
+        renewalLead: const Duration(milliseconds: 400),
+        pollInterval: const Duration(milliseconds: 40),
+      );
+      addTearDown(controller.close);
+      controller.watchUser(peer, () => false);
+      await controller.start();
+      await renewed.future.timeout(const Duration(seconds: 3));
+      expect(controller.activityFor(peer)?.name, 'Still playing');
+      surfaceVisible = false;
+      await Future<void>.delayed(const Duration(milliseconds: 550));
+      expect(reads, 2);
+    },
+  );
+
+  test(
+    'visible activity renews before expiry without reopening the chat',
+    () async {
+      const peer = '@peer:test';
+      var reads = 0;
+      DateTime? firstExpiry;
+      final refreshed = Completer<DateTime>();
+      final controller = ActivityController(
+        userId: '@self:test',
+        source: _Source(),
+        read: (_) async {
+          final now = DateTime.now();
+          final expires = now.add(const Duration(milliseconds: 850));
+          if (++reads == 1) {
+            firstExpiry = expires;
+          } else if (!refreshed.isCompleted) {
+            refreshed.complete(now);
+          }
+          return UserActivity(
+            name: 'Running game',
+            kind: ActivityKind.game,
+            expiresAt: expires,
+          ).toJson();
+        },
+        write: (_) async {},
+        upload: (_) async => Uri.parse('mxc://test/icon'),
+        canShare: () => false,
+        pollInterval: const Duration(milliseconds: 35),
+        readInterval: const Duration(days: 1),
+        visibleReadInterval: const Duration(days: 1),
+        renewalLead: const Duration(milliseconds: 350),
+      );
+      addTearDown(controller.close);
+      controller.watchUser(peer, () => true);
+      await controller.start();
+      final recheckedAt = await refreshed.future.timeout(
+        const Duration(seconds: 3),
+      );
+      expect(recheckedAt.isBefore(firstExpiry!), isTrue);
+      expect(controller.activityFor(peer)?.name, 'Running game');
+    },
+  );
+
   test(
     'returning to a visible contact refreshes its existing activity sample',
     () async {

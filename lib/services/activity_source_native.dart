@@ -13,6 +13,7 @@ import 'activity_ipc_native.dart';
 import 'activity_pipe_windows.dart';
 import 'windows_game_catalogue.dart';
 import 'windows_music.dart';
+import 'native_music_sample.dart';
 
 /// Local-only discovery. Never executes desktop entries or launcher commands.
 class DesktopActivitySource {
@@ -38,10 +39,13 @@ class DesktopActivitySource {
   bool _disposed = false;
   final _artwork = ActivityArtworkCache();
   final _windowsIcons = _WindowsActivityIcons();
+  final _nativeMusic = NativeMusicRetention();
+  final _linuxGameIcons = <String, Uint8List>{};
 
   Future<List<ActivityCandidate>> scan(ActivitySettings settings) async {
     if (_disposed || !supported || !settings.detect) {
       _windowsIcons.clear();
+      _nativeMusic.clear();
       _clearWindowsCatalogue();
       await _closeRpc();
       return [];
@@ -83,16 +87,40 @@ class DesktopActivitySource {
     // filters below, including this source's non-sendable live ServerSocket.
     final windowsMusic = Platform.isWindows
         ? readWindowsMusic()
-        : Future<ActivityCandidate?>.value();
+        : Future<NativeMusicSample>.value(const NativeMusicSample(null));
     var detected = await Isolate.run(
       ActivityProcessScan(catalogue, rules).call,
     );
     if (Platform.isWindows && !_disposed) {
       detected = _windowsIcons.decorate(detected);
+    } else if (Platform.isLinux && !_disposed) {
+      _linuxGameIcons.removeWhere(
+        (id, _) => !detected.any((item) => item.id == id),
+      );
+      final focused = detected
+          .where(
+            (item) =>
+                item.priority >= focusedActivityPriority &&
+                sharedActivityKind(item, rules[item.id]) == ActivityKind.game &&
+                allowsActivitySharing(item, rules[item.id]),
+          )
+          .firstOrNull;
+      if (focused != null && !_linuxGameIcons.containsKey(focused.id)) {
+        final icon = await _linuxRunningGameIcon(focused.id);
+        if (icon != null && !_disposed) _linuxGameIcons[focused.id] = icon;
+      }
+      detected = [
+        for (final item in detected)
+          if (_linuxGameIcons[item.id] case final icon?)
+            _withGameIcon(item, icon)
+          else
+            item,
+      ];
     }
-    var music = Platform.isLinux
+    final musicSample = Platform.isLinux
         ? await _linuxMusic(_artwork)
         : await windowsMusic;
+    var music = _nativeMusic.apply(musicSample);
     if (music != null &&
         Platform.isWindows &&
         isSpotifyApplication(music.id.substring('music:windows:'.length))) {
@@ -130,6 +158,16 @@ class DesktopActivitySource {
               .where((e) => e.id == activity.id)
               .firstOrNull
               ?.iconBytes,
+          steamAppId: detected
+              .where((e) => e.id == activity.id)
+              .firstOrNull
+              ?.steamAppId,
+          priority:
+              detected
+                  .where((e) => e.id == activity.id)
+                  .firstOrNull
+                  ?.priority ??
+              0,
         ),
       ?music,
       ...detected.where(
@@ -404,7 +442,7 @@ class _WindowsActivityIcons {
   List<ActivityCandidate> decorate(List<ActivityCandidate> candidates) {
     if (!_loading) {
       final paths = candidates
-          .where((item) => item.iconBytes == null)
+          .where(_preferExecutableIcon)
           .map((item) => item.id)
           .where(
             (path) =>
@@ -420,18 +458,14 @@ class _WindowsActivityIcons {
       if (missing.isNotEmpty) unawaited(_fetch(missing));
     }
     return candidates.map((item) {
-      final icon = item.iconBytes ?? _icons[item.id];
-      if (icon == null || item.iconBytes != null) return item;
-      return ActivityCandidate(
-        id: item.id,
-        name: item.name,
-        kind: item.kind,
-        iconBytes: icon,
-        steamAppId: item.steamAppId,
-        priority: item.priority,
-      );
+      final icon = _preferExecutableIcon(item) ? _icons[item.id] : null;
+      if (icon == null) return item;
+      return _withGameIcon(item, icon);
     }).toList();
   }
+
+  bool _preferExecutableIcon(ActivityCandidate item) =>
+      item.iconBytes == null || item.kind == ActivityKind.game;
 
   Future<void> _fetch(List<String> paths) async {
     _loading = true;
@@ -695,8 +729,11 @@ Future<List<ActivityCandidate>> loadLocalActivityCatalogue() async {
             } on FileSystemException {
               if (paths.isEmpty) continue;
             }
-            final iconBytes =
-                shortcut?.iconBytes ?? await _steamIcon(steam, appId);
+            final iconBytes = await loadSteamActivityIcon(
+              steam,
+              appId,
+              shortcutIcon: shortcut?.iconBytes,
+            );
             for (final path in paths) {
               entries.add(
                 ActivityCandidate(
@@ -790,7 +827,12 @@ List<String> _windowsSteamRoots() {
   return roots.map(normalizeActivityPath).toList();
 }
 
-Future<Uint8List?> _steamIcon(String steam, String? id) async {
+Future<Uint8List?> loadSteamActivityIcon(
+  String steam,
+  String? id, {
+  Uint8List? shortcutIcon,
+}) async {
+  if (shortcutIcon != null) return shortcutIcon;
   if (id == null) return null;
   final cache = Directory('$steam/appcache/librarycache');
   if (!cache.existsSync()) return null;
@@ -828,6 +870,118 @@ Future<Uint8List?> _steamIcon(String steam, String? id) async {
   return null;
 }
 
+ActivityCandidate _withGameIcon(ActivityCandidate item, Uint8List icon) =>
+    ActivityCandidate(
+      id: item.id,
+      name: item.name,
+      kind: item.kind,
+      iconBytes: icon,
+      steamAppId: item.steamAppId,
+      priority: item.priority,
+      manualDiscovery: item.manualDiscovery,
+    );
+
+/// _NET_WM_ICON contains one or more width/height/ARGB pixel blocks.
+Uint8List? decodeActivityWindowIcon(String property) {
+  final values = <int>[];
+  for (final match in RegExp(r'\d+').allMatches(property)) {
+    if (values.length >= 75000) break;
+    final value = int.tryParse(match.group(0)!);
+    if (value == null || value > 0xffffffff) return null;
+    values.add(value);
+  }
+  var best = -1;
+  var distance = 100000;
+  for (var i = 0; i + 2 <= values.length;) {
+    final width = values[i];
+    final height = values[i + 1];
+    if (width <= 0 ||
+        height <= 0 ||
+        width > 512 ||
+        height > 512 ||
+        width * height > values.length - i - 2) {
+      break;
+    }
+    final score = (width - 96).abs() + (height - 96).abs();
+    if (score < distance) {
+      best = i;
+      distance = score;
+    }
+    i += 2 + width * height;
+  }
+  if (best < 0) return null;
+  final width = values[best];
+  final height = values[best + 1];
+  final icon = img.Image(width: width, height: height, numChannels: 4);
+  for (var y = 0; y < height; y++) {
+    for (var x = 0; x < width; x++) {
+      final pixel = values[best + 2 + y * width + x];
+      icon.setPixelRgba(
+        x,
+        y,
+        (pixel >> 16) & 255,
+        (pixel >> 8) & 255,
+        pixel & 255,
+        pixel >> 24,
+      );
+    }
+  }
+  return Uint8List.fromList(
+    img.encodePng(
+      img.copyResize(icon, width: 96, height: 96, maintainAspect: true),
+    ),
+  );
+}
+
+Future<String?> _activityXprop(List<String> args) async {
+  if (Platform.environment['DISPLAY']?.isNotEmpty != true) return null;
+  Process? process;
+  try {
+    final probe = await Process.start('xprop', args);
+    process = probe;
+    final output = await Future.wait<Object?>([
+      probe.stdout.transform(utf8.decoder).join(),
+      probe.stderr.drain<Object?>(),
+      probe.exitCode,
+    ]).timeout(const Duration(milliseconds: 350));
+    return output[2] == 0 ? output[0] as String : null;
+  } catch (_) {
+    process?.kill();
+    return null;
+  }
+}
+
+Future<({String window, int pid})?> _activeX11GameWindow() async {
+  final root = await _activityXprop(['-root', '_NET_ACTIVE_WINDOW']);
+  final window = RegExp(r'0x[0-9a-fA-F]+').firstMatch(root ?? '')?.group(0);
+  if (window == null || window == '0x0') return null;
+  final properties = await _activityXprop(['-id', window, '_NET_WM_PID']);
+  final rawPid = RegExp(r'=\s*(\d+)').firstMatch(properties ?? '')?.group(1);
+  final pid = int.tryParse(rawPid ?? '');
+  return pid == null || pid <= 0 ? null : (window: window, pid: pid);
+}
+
+Future<Uint8List?> _linuxRunningGameIcon(String executable) async {
+  final active = await _activeX11GameWindow();
+  if (active == null ||
+      _resolvedLinuxPath('/proc/${active.pid}/exe') != executable) {
+    return null;
+  }
+  final property = await _activityXprop([
+    '-id',
+    active.window,
+    '-len',
+    '300000',
+    '-f',
+    '_NET_WM_ICON',
+    '32c',
+    r' = $0+',
+    '_NET_WM_ICON',
+  ]);
+  if (property == null || !property.contains('=')) return null;
+  return decodeActivityWindowIcon(property.split('=').last);
+}
+
 class ActivityProcessScan {
   const ActivityProcessScan(this.catalogue, this.rules);
   final List<ActivityCandidate> catalogue;
@@ -842,11 +996,18 @@ Future<List<ActivityCandidate>> _runningApplications(
 ) async {
   if (Platform.isWindows) return _windowsApplications(catalogue, rules);
   final result = <String, ActivityCandidate>{};
+  final focusedPid =
+      await _hyprlandFocusedPid() ?? (await _activeX11GameWindow())?.pid;
+  final ownUid = _linuxProcessUid('/proc/self');
   for (final entry in Directory('/proc').listSync(followLinks: false)) {
     if (!RegExp(r'/\d+$').hasMatch(entry.path)) continue;
     try {
+      if (ownUid == null || _linuxProcessUid(entry.path) != ownUid) continue;
       var executable = Link('${entry.path}/exe').resolveSymbolicLinksSync();
       var match = matchRunningActivity(executable, catalogue);
+      final executableIcon = match?.steamAppId == null
+          ? match?.iconBytes
+          : null;
       if (executable.split('/').last == 'java') {
         final command = File('${entry.path}/cmdline').openSync();
         List<String> args;
@@ -876,21 +1037,26 @@ Future<List<ActivityCandidate>> _runningApplications(
       }
       // Read only this user's process metadata, locally. Steam's identity also
       // distinguishes GoldSrc games sharing hl.exe (e.g. Opposing Force).
-      String? steamId;
+      String environment = '';
       try {
         final env = File('${entry.path}/environ').openSync();
-        String contents;
         try {
-          contents = utf8.decode(env.readSync(65536), allowMalformed: true);
+          environment = utf8.decode(env.readSync(65536), allowMalformed: true);
         } finally {
           env.closeSync();
         }
-        steamId = RegExp(
-          r'(?:^|\x00)SteamAppId=(\d+)(?:\x00|$)',
-        ).firstMatch(contents)?.group(1);
       } catch (_) {}
-      if (steamId != null && steamId != '0') {
-        final app = catalogue.where((c) => c.steamAppId == steamId).firstOrNull;
+      final steamId = RegExp(
+        r'(?:^|\x00)SteamAppId=([1-9]\d*)(?:\x00|$)',
+      ).firstMatch(environment)?.group(1);
+      final app = steamId == null
+          ? null
+          : catalogue.where((c) => c.steamAppId == steamId).firstOrNull;
+      final runtimeName = p.basename(executable).toLowerCase();
+      final wineRuntime = RegExp(
+        r'^wine(?:64)?(?:-preloader|-staging)?$',
+      ).hasMatch(runtimeName);
+      if (wineRuntime || (app != null && runtimeName.endsWith('.exe'))) {
         final command = File('${entry.path}/cmdline').openSync();
         List<String> args;
         try {
@@ -900,31 +1066,46 @@ Future<List<ActivityCandidate>> _runningApplications(
         } finally {
           command.closeSync();
         }
-        final gameExe = args
-            .where((arg) => arg.toLowerCase().endsWith('.exe'))
-            .firstOrNull;
-        final runtimeName = executable.split('/').last.toLowerCase();
-        final wineProcess =
-            runtimeName.startsWith('wine') || runtimeName.endsWith('.exe');
-        if (app != null &&
-            wineProcess &&
-            gameExe != null &&
-            !isActivityHelper(gameExe)) {
-          // Wine maps Z: to the host root. Relative executables belong to the
-          // identified Steam installation; never classify wineserver itself.
-          final normalized = normalizeActivityPath(gameExe);
-          executable =
-              normalized.startsWith('Z:/') || normalized.startsWith('z:/')
-              ? normalized.substring(2)
-              : normalized.contains('/')
-              ? normalized
-              : '${app.id}$normalized';
-          match = app;
-        } else if (app != null && match != null) {
-          match = app;
+        final gameExe = wineProgramArgument(args);
+        if (gameExe != null) {
+          final cwd = _resolvedLinuxPath('${entry.path}/cwd');
+          final home = Platform.environment['HOME'];
+          final prefix =
+              RegExp(
+                r'(?:^|\x00)WINEPREFIX=(/[^\x00]+)',
+              ).firstMatch(environment)?.group(1) ??
+              (home == null ? null : '$home/.wine');
+          String? mappedDrive(String letter) {
+            if (prefix == null) return null;
+            final path = _resolvedLinuxPath('$prefix/dosdevices/$letter:');
+            return path ?? (letter == 'c' ? '$prefix/drive_c' : null);
+          }
+
+          final candidate = wineHostExecutable(
+            gameExe,
+            cwd: cwd ?? app?.id,
+            driveRoot: mappedDrive,
+          );
+          final resolved =
+              (candidate == null ? null : _resolvedLinuxPath(candidate)) ??
+              (app != null && !p.isAbsolute(gameExe) && !gameExe.contains(':')
+                  ? _resolvedLinuxPath(p.join(app.id, gameExe))
+                  : null);
+          if (resolved != null) {
+            executable = resolved;
+            match = app ?? matchRunningActivity(executable, catalogue);
+          } else if (wineRuntime) {
+            // No unambiguous host path: do not save a rule for a Wine loader
+            // or share a drive-letter path that other prefixes can reuse.
+            continue;
+          }
+        } else if (wineRuntime) {
+          continue;
         }
       }
-      if (match == null && !rules.containsKey(executable)) continue;
+      if (app != null && match != null) match = app;
+      final manualDiscovery =
+          match?.kind == null && !rules.containsKey(executable);
       final base = executable.split('/').last.toLowerCase();
       // Old preview rules may have mistaken Steam for a game's shortcut.
       // A launcher alone is never proof that one of its games is running.
@@ -939,17 +1120,115 @@ Future<List<ActivityCandidate>> _runningApplications(
       ].any(base.contains)) {
         continue;
       }
+      final priority =
+          (entry.path == '/proc/$focusedPid' ? focusedActivityPriority : 0) +
+          (match?.steamAppId == null ? 0 : 20);
+      if ((result[executable]?.priority ?? -1) >= priority) continue;
       result[executable] = ActivityCandidate(
         id: executable,
-        name: match?.name ?? base,
+        name: match?.name ?? p.basename(executable),
         kind: match?.kind,
-        iconBytes: match?.iconBytes,
+        iconBytes: executableIcon ?? match?.iconBytes,
         steamAppId: match?.steamAppId,
-        priority: match?.steamAppId == null ? 0 : 20,
+        priority: priority,
+        manualDiscovery: manualDiscovery,
       );
     } catch (_) {}
   }
   return rankActivities(result.values);
+}
+
+Future<int?> _hyprlandFocusedPid() async {
+  if (Platform.environment['HYPRLAND_INSTANCE_SIGNATURE']?.isNotEmpty != true) {
+    return null;
+  }
+  Process? process;
+  try {
+    final probe = await Process.start('hyprctl', ['-j', 'activewindow']);
+    process = probe;
+    final output = await Future.wait<Object?>([
+      probe.stdout.transform(utf8.decoder).join(),
+      probe.stderr.drain<Object?>(),
+      probe.exitCode,
+    ]).timeout(const Duration(milliseconds: 500));
+    if (output[2] != 0) return null;
+    final window = jsonDecode(output[0]! as String);
+    final pid = window is Map ? window['pid'] : null;
+    return pid is int && pid > 0 ? pid : null;
+  } catch (_) {
+    process?.kill();
+    return null;
+  }
+}
+
+String? _linuxProcessUid(String path) {
+  try {
+    return RegExp(
+      r'^Uid:\s+(\d+)',
+      multiLine: true,
+    ).firstMatch(File('$path/status').readAsStringSync())?.group(1);
+  } on FileSystemException {
+    return null;
+  }
+}
+
+String? _resolvedLinuxPath(String path) {
+  try {
+    return File(path).resolveSymbolicLinksSync();
+  } on FileSystemException {
+    return null;
+  }
+}
+
+String? wineProgramArgument(Iterable<String> args) {
+  for (final argument in args) {
+    final path = normalizeActivityPath(
+      argument.trim().replaceAll(RegExp(r'^"|"$'), ''),
+    );
+    final base = p.posix.basename(path).toLowerCase();
+    if (!base.endsWith('.exe')) continue;
+    // If the process names a Wine helper first, its later arguments do not
+    // establish that another program is actually running in this process.
+    if (isActivityHelper(path) ||
+        const {
+          'winedevice.exe',
+          'wineboot.exe',
+          'explorer.exe',
+          'rundll32.exe',
+          'svchost.exe',
+          'plugplay.exe',
+          'rpcss.exe',
+          'cmd.exe',
+          'conhost.exe',
+          'winemenubuilder.exe',
+          'start.exe',
+        }.contains(base)) {
+      return null;
+    }
+    return path;
+  }
+  return null;
+}
+
+String? wineHostExecutable(
+  String argument, {
+  required String? cwd,
+  required String? Function(String letter) driveRoot,
+}) {
+  final path = normalizeActivityPath(argument);
+  final drive = RegExp(r'^([A-Za-z]):/(.+)$').firstMatch(path);
+  if (drive != null) {
+    final letter = drive.group(1)!.toLowerCase();
+    final root = driveRoot(letter) ?? (letter == 'z' ? '/' : null);
+    if (root == null) return null;
+    final result = p.posix.normalize(p.posix.join(root, drive.group(2)!));
+    return p.posix.isWithin(root, result) ? result : null;
+  }
+  if (p.posix.isAbsolute(path) && !path.startsWith('//')) {
+    return p.posix.normalize(path);
+  }
+  if (cwd == null || path.contains(':') || path.startsWith('//')) return null;
+  return p.posix.normalize(p.posix.join(cwd, path));
 }
 
 bool isMinecraftClientArguments(List<String> args) => args.any(
@@ -1016,9 +1295,13 @@ Future<List<ActivityCandidate>> _windowsApplications(
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 Add-Type -TypeDefinition @'
 using System;
+using System.Collections.Generic;
 using System.Text;
 using System.Runtime.InteropServices;
 public class SendWindows {
+  delegate bool WindowCallback(IntPtr window, IntPtr data);
+  [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -1027,6 +1310,18 @@ public class SendWindows {
   static extern bool QueryFullProcessImageNameW(IntPtr handle, uint flags, StringBuilder path, ref uint length);
   [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
   static extern int GetPackageFamilyName(IntPtr handle, ref uint length, StringBuilder name);
+  public static HashSet<uint> VisibleWindowProcesses() {
+    var processes = new HashSet<uint>();
+    EnumWindows(delegate(IntPtr window, IntPtr data) {
+      if (IsWindowVisible(window)) {
+        uint process;
+        GetWindowThreadProcessId(window, out process);
+        if (process != 0) processes.Add(process);
+      }
+      return true;
+    }, IntPtr.Zero);
+    return processes;
+  }
   public static string ImagePath(uint pid) {
     var handle = OpenProcess(0x1000, false, pid);
     if (handle == IntPtr.Zero) return null;
@@ -1050,15 +1345,17 @@ public class SendWindows {
 '@
 [uint32]$foreground = 0
 [void][SendWindows]::GetWindowThreadProcessId([SendWindows]::GetForegroundWindow(), [ref]$foreground)
+$visibleProcesses = [SendWindows]::VisibleWindowProcesses()
+$session = (Get-Process -Id $PID).SessionId
 $javaProcesses = @()
-Get-Process | Select-Object -First 2048 | ForEach-Object {
+Get-Process | Where-Object { $_.SessionId -eq $session } | Select-Object -First 2048 | ForEach-Object {
   try {
     $p = $null
     try { $p = $_.Path } catch {}
     if (!$p) { $p = [SendWindows]::ImagePath($_.Id) }
     $name = $_.ProcessName
     $isForeground = $_.Id -eq $foreground
-    $window = $isForeground
+    $window = $isForeground -or $visibleProcesses.Contains([uint32]$_.Id)
     if (!$window) {
       try { $window = $_.MainWindowHandle -ne 0 } catch {}
     }
@@ -1128,6 +1425,9 @@ List<ActivityCandidate> classifyWindowsActivitySnapshot(
       .toSet();
   final candidates = <ActivityCandidate>[];
   final games = WindowsGameIndex(catalogue);
+  final ruleIds = {
+    for (final key in rules.keys) windowsActivityPathKey(key): key,
+  };
   for (final row in rows) {
     final path = row['id'];
     final name = row['name'];
@@ -1147,16 +1447,25 @@ List<ActivityCandidate> classifyWindowsActivitySnapshot(
         : path;
     if (id is! String || id.isEmpty) continue;
     final match = path is String ? games.match(path, window: window) : null;
-    if (!window && !bedrock && match == null && !rules.containsKey(id)) {
+    final ruleId = rules.containsKey(id)
+        ? id
+        : path is String
+        ? ruleIds[windowsActivityPathKey(path)]
+        : null;
+    final manualDiscovery =
+        !window && !bedrock && !java && match == null && ruleId == null;
+    if (manualDiscovery &&
+        (path is! String ||
+            !path.toLowerCase().endsWith('.exe') ||
+            RegExp(
+              r'^[a-z]:/windows/',
+            ).hasMatch(windowsActivityPathKey(path)))) {
       continue;
     }
     final title = row['title'];
-    final previousRule = path is String ? rules[path] : null;
     // Keep explicit executable rules effective if a formerly unknown game is
     // now recognized. Otherwise use a stable identity across client updates.
-    final candidateId = previousRule == null || rules.containsKey(id)
-        ? id
-        : path as String;
+    final candidateId = ruleId ?? id;
     candidates.add(
       ActivityCandidate(
         id: candidateId,
@@ -1173,17 +1482,18 @@ List<ActivityCandidate> classifyWindowsActivitySnapshot(
             : match?.kind,
         steamAppId: bedrock || java ? null : match?.steamAppId,
         priority:
-            (row['foreground'] == true ? 100 : 0) +
+            (row['foreground'] == true ? focusedActivityPriority : 0) +
             (window ? 40 : 0) +
             (bedrock || java || match != null ? 20 : 0),
         iconBytes: match?.iconBytes,
+        manualDiscovery: manualDiscovery,
       ),
     );
   }
   return rankActivities(candidates);
 }
 
-Future<ActivityCandidate?> _linuxMusic(ActivityArtworkCache artwork) async {
+Future<NativeMusicSample> _linuxMusic(ActivityArtworkCache artwork) async {
   try {
     final process = await Process.start('playerctl', [
       '--all-players',
@@ -1192,12 +1502,16 @@ Future<ActivityCandidate?> _linuxMusic(ActivityArtworkCache artwork) async {
       '{{status}}\t{{playerName}}\t{{artist}}\t{{title}}\t{{mpris:artUrl}}\t{{position}}\t{{mpris:length}}',
     ]);
     final timer = Timer(const Duration(seconds: 2), () => process.kill());
-    final errors = process.stderr.drain<void>();
+    final errors = process.stderr.transform(utf8.decoder).join();
     String output;
     try {
       output = await process.stdout.transform(utf8.decoder).join();
-      await errors;
-      if (await process.exitCode != 0) return null;
+      final error = await errors;
+      if (await process.exitCode != 0) {
+        return error.trim() == 'No players found'
+            ? const NativeMusicSample(null)
+            : const NativeMusicSample.unavailable();
+      }
     } finally {
       timer.cancel();
     }
@@ -1213,26 +1527,30 @@ Future<ActivityCandidate?> _linuxMusic(ActivityArtworkCache artwork) async {
           (fields[0] == 'Playing' || fields[0] == 'Paused') &&
           fields[3].isNotEmpty) {
         final sampledAt = DateTime.now();
-        return ActivityCandidate(
-          id: 'music:${fields[1]}',
-          name: _boundedText(fields[3], 128),
-          kind: ActivityKind.music,
-          details: _boundedText(fields[2], 256),
-          mediaSession: true,
-          iconBytes: fields.length > 4 ? await artwork.load(fields[4]) : null,
-          playback: fields.length >= 7
-              ? playbackFromMpris(
-                  fields[5],
-                  fields[6],
-                  fields[0],
-                  now: sampledAt,
-                )
-              : null,
+        return NativeMusicSample(
+          ActivityCandidate(
+            id: 'music:${fields[1]}',
+            name: _boundedText(fields[3], 128),
+            kind: ActivityKind.music,
+            details: _boundedText(fields[2], 256),
+            mediaSession: true,
+            iconBytes: fields.length > 4 ? await artwork.load(fields[4]) : null,
+            playback: fields.length >= 7
+                ? playbackFromMpris(
+                    fields[5],
+                    fields[6],
+                    fields[0],
+                    now: sampledAt,
+                  )
+                : null,
+          ),
         );
       }
     }
-  } catch (_) {}
-  return null;
+  } catch (_) {
+    return const NativeMusicSample.unavailable();
+  }
+  return const NativeMusicSample(null);
 }
 
 ActivityPlayback? playbackFromMpris(
