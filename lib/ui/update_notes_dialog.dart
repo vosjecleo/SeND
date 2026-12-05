@@ -21,10 +21,10 @@ Future<void> showUpdateNotes(BuildContext context) => showDialog<void>(
           ),
           child: const Text(
             'SeND $deltiecordVersion, build $deltiecordBuildNumber\n\n'
-            '• Click or tap your own profile status to edit it\n\n'
-            '• Add one Unicode or custom pack emoji to your status\n\n'
-            '• Keep your emoji beside your game, app, or music\n\n'
-            '• Fix saved status text disappearing during presence updates',
+            '• Recognize more games and prefer the app you’re using\n\n'
+            '• Keep music activity visible more reliably\n\n'
+            '• Keep small images and videos from stretching in chat\n\n'
+            '• Keep file and audio cards compact on wide screens',
           ),
         ),
       ),

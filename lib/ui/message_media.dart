@@ -912,57 +912,64 @@ class _FileTile extends StatelessWidget {
   final String? error;
 
   @override
-  Widget build(BuildContext context) => Container(
-    constraints: const BoxConstraints(maxWidth: 460),
-    padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-    decoration: BoxDecoration(
-      color: context.deltiecord.elevated,
-      borderRadius: DeltiecordCorners.borderRadius,
-    ),
-    child: Row(
-      children: [
-        Icon(
-          attachment.kind == AttachmentKind.audio
-              ? Icons.audio_file_outlined
-              : Icons.insert_drive_file_outlined,
-        ),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(attachment.name, overflow: TextOverflow.ellipsis),
-              Text(
-                error ?? _fileDetails(attachment),
-                style: TextStyle(
-                  fontSize: DeltiecordTypeScale.normal,
-                  color: context.deltiecord.muted,
-                ),
-              ),
-            ],
+  Widget build(BuildContext context) => Align(
+    alignment: Alignment.centerLeft,
+    widthFactor: 1,
+    child: Container(
+      constraints: const BoxConstraints(maxWidth: 460),
+      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+      decoration: BoxDecoration(
+        color: context.deltiecord.elevated,
+        borderRadius: DeltiecordCorners.borderRadius,
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            attachment.kind == AttachmentKind.audio
+                ? Icons.audio_file_outlined
+                : Icons.insert_drive_file_outlined,
           ),
-        ),
-        IconButton(
-          tooltip: 'Open attachment',
-          onPressed: opening ? null : onOpen,
-          icon: opening
-              ? const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.open_in_new, size: 18),
-        ),
-        IconButton(
-          tooltip: 'Save attachment',
-          onPressed: saving ? null : onSave,
-          icon: saving
-              ? const SizedBox.square(
-                  dimension: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : const Icon(Icons.download, size: 19),
-        ),
-      ],
+          const SizedBox(width: 10),
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(attachment.name, overflow: TextOverflow.ellipsis),
+                Text(
+                  error ?? _fileDetails(attachment),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: DeltiecordTypeScale.normal,
+                    color: context.deltiecord.muted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Open attachment',
+            onPressed: opening ? null : onOpen,
+            icon: opening
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.open_in_new, size: 18),
+          ),
+          IconButton(
+            tooltip: 'Save attachment',
+            onPressed: saving ? null : onSave,
+            icon: saving
+                ? const SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.download, size: 19),
+          ),
+        ],
+      ),
     ),
   );
 

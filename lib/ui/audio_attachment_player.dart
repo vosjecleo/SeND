@@ -152,68 +152,77 @@ class _AudioAttachmentPlayerState extends State<AudioAttachmentPlayer>
         : Duration(
             milliseconds: math.max(0, attachment.durationMilliseconds ?? 0),
           );
-    return Container(
-      constraints: const BoxConstraints(maxWidth: 460),
-      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-      decoration: BoxDecoration(
-        color: context.deltiecord.elevated,
-        borderRadius: DeltiecordCorners.borderRadius,
-      ),
-      child: Row(
-        children: [
-          IconButton(
-            tooltip: _playing ? 'Pause audio' : 'Play audio',
-            onPressed: _opening ? null : _toggle,
-            icon: _opening
-                ? const SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : Icon(_playing ? Icons.pause : Icons.play_arrow),
-          ),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (!attachment.voiceMessage)
-                  Text(
-                    attachment.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                AudioProgress(
-                  // Position streams may end a few milliseconds before EOF.
-                  // Only the player's completion event fills the final bars.
-                  position: _completed ? duration : _position,
-                  duration: duration,
-                  waveform: attachment.waveform,
-                  onSeek: _player == null || duration <= Duration.zero
-                      ? null
-                      : (value) {
-                          setState(() {
-                            _completed = false;
-                            _position = value;
-                          });
-                          unawaited(_player!.seek(value));
-                        },
-                ),
-                if (_error case final error?)
-                  Text(
-                    error,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
+    final waveformWidth = (attachment.waveform.length * 5).clamp(180, 280);
+    return Align(
+      alignment: Alignment.centerLeft,
+      widthFactor: 1,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 460),
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+        decoration: BoxDecoration(
+          color: context.deltiecord.elevated,
+          borderRadius: DeltiecordCorners.borderRadius,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            IconButton(
+              tooltip: _playing ? 'Pause audio' : 'Play audio',
+              onPressed: _opening ? null : _toggle,
+              icon: _opening
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : Icon(_playing ? Icons.pause : Icons.play_arrow),
+            ),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (!attachment.voiceMessage)
+                    Text(
+                      attachment.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  SizedBox(
+                    width: waveformWidth.toDouble(),
+                    child: AudioProgress(
+                      // Position streams may end a few milliseconds before EOF.
+                      // Only the player's completion event fills the final bars.
+                      position: _completed ? duration : _position,
+                      duration: duration,
+                      waveform: attachment.waveform,
+                      onSeek: _player == null || duration <= Duration.zero
+                          ? null
+                          : (value) {
+                              setState(() {
+                                _completed = false;
+                                _position = value;
+                              });
+                              unawaited(_player!.seek(value));
+                            },
                     ),
                   ),
-              ],
+                  if (_error case final error?)
+                    Text(
+                      error,
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
             ),
-          ),
-          IconButton(
-            tooltip: 'Download audio',
-            onPressed: widget.onSave,
-            icon: const Icon(Icons.download, size: 20),
-          ),
-        ],
+            IconButton(
+              tooltip: 'Download audio',
+              onPressed: widget.onSave,
+              icon: const Icon(Icons.download, size: 20),
+            ),
+          ],
+        ),
       ),
     );
   }

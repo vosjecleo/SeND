@@ -3,6 +3,24 @@
 Changes are listed newest first. Each entry describes that release, including
 its known limitations at the time. For current issues, see [Known issues](KNOWN_ISSUES.md).
 
+## SeND 0.9.43 build 145 (2026-12-05)
+
+- Recognize more standalone games on Windows and Linux. Prefer active games
+  and apps for sharing without letting background utilities take over.
+- Prefer the running game's icon when available and keep the old lookup as
+  a fallback. Keep native music activity available through short player
+  lookup failures and refresh visible activity without reopening a chat.
+- Keep small inline images and videos at their source size, within timeline
+  limits, and preserve their aspect ratio. Keep desktop file and audio cards
+  compact on wide screens.
+- Let Arch previews install the signed release even at the same build number.
+- Add the hosted-service [Privacy Notice](PRIVACY.md) and [Terms of Use](TERMS.md)
+  to the repository. Deltie's default media allowance is 5 GiB per account.
+  In-app acknowledgement is not part of this release.
+
+Latest only; Stable is unchanged. No client database migration or homeserver
+update is required. Legacy media deletion remains unresolved.
+
 ## SeND 0.9.43 build 144 (2026-11-28)
 
 - Click or tap your own profile status to edit it directly. Add one Unicode
