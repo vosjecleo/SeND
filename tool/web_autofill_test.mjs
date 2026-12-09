@@ -15,6 +15,8 @@ try {
   await page.setViewport({width: 1100, height: 900});
   const logins = [];
   let registrations = 0;
+  let hostedRegistrations = 0;
+  let inviteRegistrationEnabled = false;
   let leaked = false;
   let formReady = false;
   const startupErrors = [], failedResources = [];
@@ -39,6 +41,17 @@ try {
     const respond = (status, body) => req.respond({status, headers,
       contentType: 'application/json', body: JSON.stringify(body)});
     if (req.method() === 'OPTIONS') return respond(204, {});
+    if (url.pathname === '/api/send/identity/v1/policy') {
+      return respond(200, {
+        api_version: 1, homeserver: 'https://matrix.deltie.net',
+        server_name: 'deltie.net', minimum_age: 18, yivi_sources: [],
+        features: {invite_registration: inviteRegistrationEnabled},
+      });
+    }
+    if (url.pathname.startsWith('/api/send/identity/v1/registrations')) {
+      hostedRegistrations++;
+      return respond(400, {errcode: 'M_INVITE_UNAVAILABLE', error: 'Synthetic rejection'});
+    }
     if (url.pathname.endsWith('/versions')) return respond(200, {versions: ['v1.11']});
     if (url.pathname.endsWith('/login') && req.method() === 'GET') {
       return respond(200, {flows: [{type: 'm.login.password'}]});
@@ -81,51 +94,34 @@ try {
   assert.equal(logins[0]?.password, 'not-a-real-password');
   await waitForDOM(() => !document.querySelector('#deltiecord-login button[type=submit]').disabled);
   await page.$eval('flt-semantics-placeholder', node => node.click());
-  const toggle = await page.waitForSelector('::-p-text(Create a deltie.net account)');
+  const signupButton = () => page.waitForSelector('::-p-text(Create or recover a deltie.net account)');
+  const toggle = await signupButton();
   // Enabling Flutter semantics can relayout the platform-view form. Wait for
   // the semantic button geometry to settle before generating a pointer event.
   await new Promise(resolve => setTimeout(resolve, 500));
-  console.log('Registration toggle geometry', await toggle.evaluate(node => {
-    const r = node.getBoundingClientRect();
-    return {x:r.x,y:r.y,width:r.width,height:r.height,
-      hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,1000)};
-  }));
   await toggle.click();
-  try {
-    await waitForDOM(() => document.querySelector('#deltiecord-password')?.autocomplete === 'new-password');
-  } catch (error) {
-    await page.screenshot({path:'web-autofill-failure.png'});
-    console.log('Mode switch state', await page.evaluate(() => ({
-      forms:document.querySelectorAll('#deltiecord-login').length,
-      modes:[...document.querySelectorAll('#deltiecord-password')].map(n => n.autocomplete),
-      buttons:[...document.querySelectorAll('[role=button]')].map(n=>({
-        label:n.getAttribute('aria-label'),text:n.textContent,rect:n.getBoundingClientRect().toJSON(),
-      })),
-    })));
-    throw error;
-  }
-  assert.equal(await page.$eval('#deltiecord-password', n => n.value), '');
-  await fill({username: 'test', password: 'new-password', 'password-confirmation': 'wrong'});
-  await page.click('#deltiecord-login button[type=submit]');
-  assert.equal(await page.$eval('#deltiecord-password-confirmation', n => n.validity.customError), true);
+  const disabled = '::-p-text(Hosted signup is currently unavailable.)';
+  const closeSignup = async () => {
+    await (await page.waitForSelector('::-p-text(Close)')).click();
+    await page.waitForSelector('::-p-text(Create a Deltie account)', {hidden: true});
+  };
+  await page.waitForSelector(disabled);
+  await closeSignup();
+  inviteRegistrationEnabled = true;
+  await (await signupButton()).click();
+  await (await page.waitForSelector('::-p-text(Create account)')).click();
+  await page.waitForSelector('::-p-text(Choose a username.)');
+  await closeSignup();
   assert.equal(registrations, 0);
-  // Correcting a previous validation error must permit a retry. Use an invalid
-  // username to exercise revalidation without creating an account.
-  await fill({username: 'Invalid name', 'password-confirmation': 'new-password'});
-  await page.click('#deltiecord-login button[type=submit]');
-  assert.equal(await page.$eval('#deltiecord-password-confirmation', n => n.validity.customError), false);
-  assert.equal(await page.$eval('#deltiecord-username', n => n.validity.customError), true);
-  assert.equal(registrations, 0);
-  await (await page.waitForSelector('::-p-text(I already have an account)')).click();
+  assert.equal(hostedRegistrations, 0);
   await waitForDOM(() => document.querySelector('#deltiecord-password')?.autocomplete === 'current-password');
-  assert.equal(await page.$eval('#deltiecord-password', n => n.value), '');
   await page.setViewport({width: 390, height: 844});
   await waitForDOM(() => [...document.querySelectorAll('#deltiecord-login input')]
     .filter(n => !n.disabled).every(n => {
       const r = n.getBoundingClientRect(); return r.left >= 0 && r.right <= 390;
     }));
   assert.equal(leaked, false);
-  console.log('PASS: browser autofill, Matrix handoff, retry, registration validation, mode reset, mobile layout, and no native HTTP submission.');
+  console.log('PASS: browser autofill, Matrix handoff, hosted signup policy, mobile layout, and no native HTTP submission.');
 } finally {
   await browser.close();
 }

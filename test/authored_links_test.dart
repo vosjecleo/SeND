@@ -21,6 +21,17 @@ class _Room extends Room {
   final sent = <Map<String, dynamic>>[];
   final editedIds = <String?>[];
   @override
+  Future<Event?> getEventById(String eventID) async => eventID == 'own-event'
+      ? Event.fromJson({
+          'event_id': eventID,
+          'sender': '@me:test',
+          'type': EventTypes.Message,
+          'origin_server_ts': 1,
+          'content': {'msgtype': MessageTypes.Text, 'body': 'Original text'},
+        }, this)
+      : null;
+
+  @override
   Future<String?> sendEvent(
     Map<String, dynamic> content, {
     String type = EventTypes.Message,

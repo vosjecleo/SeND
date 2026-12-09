@@ -1000,6 +1000,7 @@ Future<List<ActivityCandidate>> _runningApplications(
       await _hyprlandFocusedPid() ?? (await _activeX11GameWindow())?.pid;
   final ownUid = _linuxProcessUid('/proc/self');
   final ownProcess = '/proc/$pid';
+  final ownExecutable = _resolvedLinuxPath('/proc/self/exe');
   for (final entry in Directory('/proc').listSync(followLinks: false)) {
     if (entry.path == ownProcess || !RegExp(r'/\d+$').hasMatch(entry.path)) {
       continue;
@@ -1007,6 +1008,8 @@ Future<List<ActivityCandidate>> _runningApplications(
     try {
       if (ownUid == null || _linuxProcessUid(entry.path) != ownUid) continue;
       var executable = Link('${entry.path}/exe').resolveSymbolicLinksSync();
+      // Another instance of SeND is not an activity either.
+      if (executable == ownExecutable) continue;
       var match = matchRunningActivity(executable, catalogue);
       final executableIcon = match?.steamAppId == null
           ? match?.iconBytes
