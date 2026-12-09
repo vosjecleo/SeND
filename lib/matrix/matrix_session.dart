@@ -142,7 +142,7 @@ extension _MatrixSession on MatrixBackend {
         // ephemeral/account updates rather than a new timeline event.
         unawaited(_markSelectedRoomRead());
         unawaited(_refreshRoomMetadata());
-        unawaited(_notifyNewMessages());
+        unawaited(_notifyNewMessages(liveSync ? update : null));
       });
       _loginSubscription = _matrix.onLoginStateChanged.stream.listen((_) {
         if (kIsWeb && !_matrix.isLogged()) {
@@ -264,62 +264,6 @@ extension _MatrixSession on MatrixBackend {
     _notifyBackendListeners();
   }
 
-  Future<void> _registerDeltiecordAccount({
-    required String username,
-    required String password,
-  }) async {
-    _status = SessionStatus.signingIn;
-    _cancelReplyHydration();
-    _sessionScope.invalidate();
-    _connectionStatus = ConnectionStatus.connecting;
-    _error = null;
-    _notifyBackendListeners();
-    try {
-      await _matrix.checkHomeserver(Uri.parse('https://matrix.deltie.net'));
-      final deviceName = Platform.isAndroid ? 'SeND Android' : 'SeND Desktop';
-      try {
-        await _matrix.register(
-          username: username,
-          password: password,
-          initialDeviceDisplayName: deviceName,
-        );
-      } on MatrixException catch (exception) {
-        final offersDummy =
-            exception.authenticationFlows?.any(
-              (flow) => flow.stages.contains('m.login.dummy'),
-            ) ??
-            false;
-        if (!offersDummy || exception.session == null) rethrow;
-        await _matrix.register(
-          username: username,
-          password: password,
-          initialDeviceDisplayName: deviceName,
-          auth: AuthenticationData(
-            type: 'm.login.dummy',
-            session: exception.session,
-          ),
-        );
-      }
-      await _finishPasswordAuthentication();
-    } on MatrixException catch (exception) {
-      _status = SessionStatus.signedOut;
-      _connectionStatus = ConnectionStatus.offline;
-      _error = switch (exception.error) {
-        MatrixError.M_USER_IN_USE => 'That username is already taken.',
-        MatrixError.M_INVALID_USERNAME =>
-          'Use lowercase letters, numbers, dots, hyphens, or underscores.',
-        MatrixError.M_LIMIT_EXCEEDED =>
-          'Too many accounts were created recently. Please try again later.',
-        _ => _friendlyError(exception),
-      };
-    } catch (exception) {
-      _status = SessionStatus.signedOut;
-      _connectionStatus = ConnectionStatus.offline;
-      _error = _friendlyError(exception);
-    }
-    _notifyBackendListeners();
-  }
-
   Future<void> _finishPasswordAuthentication() async {
     await _matrix.accountDataLoading;
     await waitForAccountSettings(
@@ -429,6 +373,7 @@ extension _MatrixSession on MatrixBackend {
       _firstUnreadEventIds.clear();
       _threadNavigationRequest = null;
       _lastNotificationEventIds.clear();
+      _notifiedMembershipEventIds.clear();
       _roomPresentationOverrides.clear();
       _spaceChannelLayoutOverrides.clear();
       _spaceChannelLayoutEventIds.clear();
@@ -925,7 +870,7 @@ extension _MatrixSession on MatrixBackend {
             session.rootId == event.relationshipEventId,
       );
 
-  Future<void> _notifyNewMessages() async {
+  Future<void> _notifyNewMessages(SyncUpdate? liveUpdate) async {
     final lease = _sessionScope.capture();
     if (!_matrix.isLogged() ||
         !_preferences.notificationsEnabled ||
@@ -936,7 +881,7 @@ extension _MatrixSession on MatrixBackend {
         .where(
           (room) =>
               room.membership == Membership.invite ||
-              (room.membership == Membership.join && !room.isSpace),
+              room.membership == Membership.join,
         )
         .toList(growable: false);
     final roomIds = rooms.map((room) => room.id).toSet();
@@ -954,6 +899,8 @@ extension _MatrixSession on MatrixBackend {
       for (final room in rooms) {
         final eventId = room.membership == Membership.invite
             ? 'invite:${room.getState(EventTypes.RoomMember, _matrix.userID!)?.senderId}'
+            : room.isSpace
+            ? null
             : room.lastEvent?.eventId;
         if (eventId != null) _lastNotificationEventIds[room.id] = eventId;
       }
@@ -1023,123 +970,164 @@ extension _MatrixSession on MatrixBackend {
         }
         continue;
       }
-      final event = room.lastEvent;
-      if (event == null ||
-          _lastNotificationEventIds[room.id] == event.eventId) {
-        continue;
-      }
-      _lastNotificationEventIds[room.id] = event.eventId;
-      if (activeDesktopOwnsExternalNotifications ||
-          (_applicationForeground &&
-              ((room.id == _selectedRoomId && _conversationVisible) ||
-                  _visibleDiscussionFor(event))) ||
-          event.senderId == _matrix.userID ||
-          room.pushRuleState == PushRuleState.dontNotify ||
-          (_spaceFollow?.roomMuted(room.id) ?? false) ||
-          (!invited &&
-              room.pushRuleState == PushRuleState.mentionsOnly &&
-              room.highlightCount == 0)) {
-        continue;
-      }
-      var displayEvent = event;
-      if (event.type == EventTypes.Encrypted && _matrix.encryption != null) {
-        try {
-          displayEvent = await _matrix.encryption!.decryptRoomEvent(event);
-        } catch (_) {
-          // A key arriving later will still update the room preview. The
-          // notification must remain useful without delaying sync forever.
-        }
-      }
-      final sender = event.senderFromMemoryOrFallback.calcDisplayname();
-      final notificationBody = room.membership == Membership.invite
-          ? 'Invited you to ${room.getLocalizedDisplayname()}'
-          : !_notificationPreviewsEnabled
-          ? 'New message'
-          : notificationEventBody(displayEvent);
-      final notificationAvatar = await _notificationAvatarFor(room, event);
-      if (!lease.isCurrent) return;
-      final notificationImage = await _notificationImageFor(displayEvent);
-      if (!lease.isCurrent || !_preferences.notificationsEnabled) return;
-      // Avatar/media enrichment is asynchronous. The user may open this room
-      // while those bytes are loading; re-check immediately before posting so
-      // a stale task cannot resurrect a notification that room-open cleared.
-      if (activeDesktopOwnsExternalNotifications ||
-          (_applicationForeground &&
-              ((room.id == _selectedRoomId && _conversationVisible) ||
-                  _visibleDiscussionFor(displayEvent))) ||
-          event.senderId == _matrix.userID) {
-        InAppNotificationCenter.dismissRoom(room.id);
-        unawaited(_notifications.clearRoom(room.id));
-        continue;
-      }
-      if (notificationAvatar != null) {
-        _cacheNotificationAvatar(room.id, notificationAvatar);
-      }
-      if (_applicationForeground && Platform.isAndroid) {
-        InAppNotificationCenter.show(
-          InAppChatNotification(
-            roomId: room.id,
-            title: room.isDirectChat
-                ? sender
-                : '$sender in ${room.getLocalizedDisplayname()}',
-            body: notificationBody,
-            avatar: notificationAvatar,
-            onTap: () {
-              InAppNotificationCenter.dismiss();
-              unawaited(
-                _openNotificationTarget(
-                  NotificationTarget(roomId: room.id, eventId: event.eventId),
-                ),
+      final membershipEvents = <Event>[];
+      if (!room.isDirectChat &&
+          _preferences.roomEventVisibility.membershipAlerts(room.id)) {
+        final timeline = liveUpdate?.rooms?.join?[room.id]?.timeline;
+        // A limited batch can contain history from before this live interval.
+        if (timeline != null && timeline.limited != true) {
+          for (final raw in timeline.events ?? <MatrixEvent>[]) {
+            if (raw.type != EventTypes.RoomMember) continue;
+            final event = Event.fromMatrixEvent(raw, room);
+            if (!isMembershipNotificationEvent(event, _matrix.userID) ||
+                !_isPersonallyVisibleEvent(event) ||
+                !_notifiedMembershipEventIds.add(event.eventId)) {
+              continue;
+            }
+            if (_notifiedMembershipEventIds.length > 512) {
+              _notifiedMembershipEventIds.remove(
+                _notifiedMembershipEventIds.first,
               );
-            },
-          ),
-        );
-        continue;
-      }
-      final desktop =
-          !kIsWeb &&
-          (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
-      if (desktop) {
-        final cadence = _preferences.notificationAlertCadence;
-        final now = DateTime.now();
-        final previous = _lastForegroundAlertAt[room.id];
-        final shouldAlert =
-            cadence == NotificationAlertCadence.everyMessage ||
-            (cadence == NotificationAlertCadence.fiveMinuteCooldown &&
-                (previous == null ||
-                    now.difference(previous) >= const Duration(minutes: 5)));
-        if (shouldAlert) {
-          _lastForegroundAlertAt[room.id] = now;
-          if (_preferences.notificationSound) {
-            unawaited(AppSounds.notification());
+            }
+            membershipEvents.add(event);
           }
         }
       }
-      try {
-        await _notifications.show(
-          title: '$sender in ${room.getLocalizedDisplayname()}',
-          body: notificationBody,
-          roomId: room.id,
-          eventId: event.eventId,
-          senderName: sender,
-          roomName: room.getLocalizedDisplayname(),
-          groupConversation: !room.isDirectChat,
-          senderAvatar: notificationAvatar,
-          image: notificationImage?.$1,
-          imageMimeType: notificationImage?.$2,
-          timestamp: event.originServerTs,
-          sound: !desktop && _preferences.notificationSound,
-          vibrate: _preferences.notificationVibration,
-          alertCadence: _preferences.notificationAlertCadence,
-          unreadCount: notificationUnreadCount(room),
-        );
+      final latest = room.isSpace ? null : room.lastEvent;
+      final newLatest =
+          latest != null &&
+          _lastNotificationEventIds[room.id] != latest.eventId;
+      if (newLatest) _lastNotificationEventIds[room.id] = latest.eventId;
+      for (final event in [
+        ...membershipEvents,
+        if (newLatest && latest.type != EventTypes.RoomMember) latest,
+      ]) {
         if (!lease.isCurrent) return;
-        _notificationError = null;
-      } catch (_) {
+        final membershipNotice = event.type == EventTypes.RoomMember;
+        if (activeDesktopOwnsExternalNotifications ||
+            (_applicationForeground &&
+                ((room.id == _selectedRoomId && _conversationVisible) ||
+                    _visibleDiscussionFor(event))) ||
+            event.senderId == _matrix.userID ||
+            room.pushRuleState == PushRuleState.dontNotify ||
+            (_spaceFollow?.roomMuted(room.id) ?? false) ||
+            (!membershipNotice &&
+                room.pushRuleState == PushRuleState.mentionsOnly &&
+                room.highlightCount == 0)) {
+          continue;
+        }
+        var displayEvent = event;
+        if (event.type == EventTypes.Encrypted && _matrix.encryption != null) {
+          try {
+            displayEvent = await _matrix.encryption!.decryptRoomEvent(event);
+          } catch (_) {
+            // A key arriving later will still update the room preview. The
+            // notification must remain useful without delaying sync forever.
+          }
+        }
+        final sender = event.senderFromMemoryOrFallback.calcDisplayname();
+        final notificationBody = !_notificationPreviewsEnabled
+            ? (membershipNotice ? 'New room activity' : 'New message')
+            : membershipNotice
+            ? _systemEventBody(displayEvent)
+            : notificationEventBody(displayEvent);
+        final notificationAvatar = await _notificationAvatarFor(room, event);
         if (!lease.isCurrent) return;
-        _notificationError =
-            'System notification delivery failed. Open Notifications settings to test and retry.';
-        _notifyBackendListeners();
+        final notificationImage = await _notificationImageFor(displayEvent);
+        if (!lease.isCurrent || !_preferences.notificationsEnabled) return;
+        // Avatar/media enrichment is asynchronous. The user may open this room
+        // while those bytes are loading; re-check immediately before posting so
+        // a stale task cannot resurrect a notification that room-open cleared.
+        if (activeDesktopOwnsExternalNotifications ||
+            (_applicationForeground &&
+                ((room.id == _selectedRoomId && _conversationVisible) ||
+                    _visibleDiscussionFor(displayEvent))) ||
+            event.senderId == _matrix.userID) {
+          InAppNotificationCenter.dismissRoom(room.id);
+          unawaited(_notifications.clearRoom(room.id));
+          continue;
+        }
+        if (membershipNotice &&
+            (!_preferences.roomEventVisibility.membershipAlerts(room.id) ||
+                !_isPersonallyVisibleEvent(event) ||
+                room.pushRuleState == PushRuleState.dontNotify ||
+                (_spaceFollow?.roomMuted(room.id) ?? false) ||
+                _presenceMode == PresenceMode.doNotDisturb)) {
+          continue;
+        }
+        if (notificationAvatar != null) {
+          _cacheNotificationAvatar(room.id, notificationAvatar);
+        }
+        if (_applicationForeground && Platform.isAndroid) {
+          InAppNotificationCenter.show(
+            InAppChatNotification(
+              roomId: room.id,
+              title: membershipNotice
+                  ? room.getLocalizedDisplayname()
+                  : room.isDirectChat
+                  ? sender
+                  : '$sender in ${room.getLocalizedDisplayname()}',
+              body: notificationBody,
+              avatar: notificationAvatar,
+              onTap: () {
+                InAppNotificationCenter.dismiss();
+                unawaited(
+                  _openNotificationTarget(
+                    NotificationTarget(roomId: room.id, eventId: event.eventId),
+                  ),
+                );
+              },
+            ),
+          );
+          continue;
+        }
+        final desktop =
+            !kIsWeb &&
+            (Platform.isLinux || Platform.isWindows || Platform.isMacOS);
+        if (desktop) {
+          final cadence = _preferences.notificationAlertCadence;
+          final now = DateTime.now();
+          final previous = _lastForegroundAlertAt[room.id];
+          final shouldAlert =
+              cadence == NotificationAlertCadence.everyMessage ||
+              (cadence == NotificationAlertCadence.fiveMinuteCooldown &&
+                  (previous == null ||
+                      now.difference(previous) >= const Duration(minutes: 5)));
+          if (shouldAlert) {
+            _lastForegroundAlertAt[room.id] = now;
+            if (_preferences.notificationSound) {
+              unawaited(AppSounds.notification());
+            }
+          }
+        }
+        try {
+          await _notifications.show(
+            title: membershipNotice
+                ? room.getLocalizedDisplayname()
+                : '$sender in ${room.getLocalizedDisplayname()}',
+            body: notificationBody,
+            roomId: room.id,
+            eventId: event.eventId,
+            senderName: sender,
+            roomName: room.getLocalizedDisplayname(),
+            groupConversation: !room.isDirectChat,
+            senderAvatar: notificationAvatar,
+            image: notificationImage?.$1,
+            imageMimeType: notificationImage?.$2,
+            timestamp: event.originServerTs,
+            sound: !desktop && _preferences.notificationSound,
+            vibrate: _preferences.notificationVibration,
+            alertCadence: _preferences.notificationAlertCadence,
+            unreadCount: notificationUnreadCount(room),
+          );
+          if (!lease.isCurrent) return;
+          _notificationError = null;
+        } catch (_) {
+          if (!lease.isCurrent) return;
+          _notificationError =
+              'System notification delivery failed. Open Notifications settings to test and retry.';
+          _notifyBackendListeners();
+        }
       }
     }
   }

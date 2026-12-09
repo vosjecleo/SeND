@@ -16,3 +16,27 @@ import 'package:matrix/matrix.dart';
     caption: body.isNotEmpty && body != name.trim() ? body : null,
   );
 }
+
+/// Matrix media edits replace full content, not just the caption fields.
+Map<String, dynamic> attachmentCaptionReplacement(
+  Event attachment,
+  String caption, {
+  String? formattedBody,
+  Map<String, Object?> mentions = const {},
+}) {
+  final filename = attachmentText(attachment).name;
+  final content = Map<String, dynamic>.from(attachment.content)
+    ..remove('m.new_content')
+    ..remove('m.relates_to')
+    ..remove('m.mentions')
+    ..remove('format')
+    ..remove('formatted_body')
+    ..['body'] = caption
+    ..['filename'] = filename
+    ..addAll(mentions);
+  if (formattedBody?.isNotEmpty == true) {
+    content['format'] = 'org.matrix.custom.html';
+    content['formatted_body'] = formattedBody;
+  }
+  return content;
+}

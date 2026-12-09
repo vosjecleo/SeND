@@ -8,6 +8,7 @@ import 'package:deltiecord/models/chat_models.dart';
 import 'package:deltiecord/services/activity_controller.dart';
 import 'package:deltiecord/services/activity_source.dart';
 import 'package:deltiecord/services/activity_candidate.dart';
+import 'package:deltiecord/services/activity_discovery.dart';
 import 'package:deltiecord/services/activity_service_error.dart';
 import 'package:deltiecord/ui/activity_widgets.dart';
 import 'package:deltiecord/ui/navigation_polish.dart';
@@ -38,6 +39,56 @@ class Backend extends FakeBackend {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUp(() => FlutterSecureStorage.setMockInitialValues({}));
+  test(
+    'focus leaving a game does not replace it with a background game',
+    () async {
+      const focusedGame = ActivityCandidate(
+        id: 'game',
+        name: 'Game',
+        kind: ActivityKind.game,
+        priority: focusedActivityPriority,
+      );
+      const backgroundGame = ActivityCandidate(
+        id: 'game',
+        name: 'Game',
+        kind: ActivityKind.game,
+      );
+      const otherGame = ActivityCandidate(
+        id: 'other',
+        name: 'Other game',
+        kind: ActivityKind.game,
+        priority: 60,
+      );
+      final source = Source()..values = [otherGame, focusedGame];
+      final writes = <UserActivity?>[];
+      final controller = ActivityController(
+        userId: '@focus:test',
+        source: source,
+        pollInterval: const Duration(days: 1),
+        read: (_) async => null,
+        write: (activity) async => writes.add(activity),
+        upload: (_) async => Uri.parse('mxc://test/icon'),
+        canShare: () => true,
+      );
+      addTearDown(controller.close);
+      await controller.start();
+      const settings = ActivitySettings(detect: true, share: true);
+      await controller.update(settings);
+      expect(writes.single?.name, 'Game');
+
+      source.values = [otherGame, backgroundGame];
+      await controller.update(settings);
+      expect(writes.single?.name, 'Game');
+
+      source.values = [otherGame];
+      await controller.update(settings);
+      expect(writes.last?.name, 'Other game');
+
+      source.values = [];
+      await controller.update(settings);
+      expect(writes.last, isNull);
+    },
+  );
   test(
     'desktop renews native music unfocused even when artwork cannot upload',
     () async {

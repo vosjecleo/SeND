@@ -3,6 +3,19 @@
 Changes are listed newest first. Each entry describes that release, including
 its known limitations at the time. For current issues, see [Known issues](KNOWN_ISSUES.md).
 
+## SeND 0.9.44 build 146 (2026-12-09)
+
+- Add Yivi verification, invitation signup and recovery by verified email for
+  Deltie accounts. Availability follows Deltie's server policy. Existing
+  accounts can still sign in without verification, and other homeservers
+  keep their own registration and recovery flows.
+- Show GIF favourites from newest to oldest.
+- Keep media attached when editing a caption.
+- Show in-app join and leave alerts when enabled in room event settings.
+- Keep sharing a running game when switching focus back to SeND.
+
+Latest only; Stable is unchanged. No client database migration is required.
+
 ## SeND 0.9.43 build 145 (2026-12-05)
 
 - Recognize more standalone games on Windows and Linux. Prefer active games

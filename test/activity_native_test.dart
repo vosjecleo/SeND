@@ -236,6 +236,27 @@ void main() {
     expect(games.single.name, 'Unknown');
     expect(games.single.kind, isNull);
   });
+  test('Windows excludes SeND itself when it has foreground focus', () {
+    const send = r'C:\Apps\SeND.exe';
+    const game = r'D:\Games\Game.exe';
+    final snapshot = classifyWindowsActivitySnapshot(
+      [
+        {'id': send, 'pid': 100, 'name': 'SeND', 'foreground': true},
+        {'id': game, 'pid': 200, 'name': 'Game', 'window': true},
+      ],
+      [
+        const ActivityCandidate(
+          id: game,
+          name: 'Game',
+          kind: ActivityKind.game,
+        ),
+      ],
+      const {send: ActivityRule(name: 'SeND', kind: ActivityKind.application)},
+      ownPid: 100,
+    );
+    expect(snapshot.single.id, game);
+    expect(snapshot.single.kind, ActivityKind.game);
+  });
   test('standalone Windows apps can be approved without a visible window', () {
     const game = r'D:\Standalone\Example.exe';
     const saved = r'd:\standalone\EXAMPLE.exe';
@@ -312,10 +333,17 @@ void main() {
     },
   );
   test(
-    'Linux lists a running executable with no catalogue entry or rule',
+    'Linux lists unclassified processes but excludes its own process',
     () async {
-      final path = File(Platform.resolvedExecutable).resolveSymbolicLinksSync();
+      final child = await Process.start('sleep', ['30']);
+      addTearDown(() async {
+        child.kill();
+        await child.exitCode;
+      });
+      final path = Link('/proc/${child.pid}/exe').resolveSymbolicLinksSync();
+      final ownPath = Link('/proc/self/exe').resolveSymbolicLinksSync();
       final scan = await const ActivityProcessScan([], {}).call();
+      expect(scan.any((item) => item.id == ownPath), isFalse);
       final local = scan.singleWhere((item) => item.id == path);
       expect(local.manualDiscovery, isTrue);
       expect(allowsActivitySharing(local, null), isFalse);
@@ -374,8 +402,28 @@ void main() {
       priority: focusedActivityPriority + 60,
     );
     expect(selectProgramActivity([wallpaper, game, focused], {}), focused);
+    expect(
+      selectProgramActivity(
+        [wallpaper, game, focused],
+        {},
+        currentGameId: game.id,
+      ),
+      focused,
+    );
     expect(selectProgramActivity([wallpaper, game], {}), game);
-    expect(selectProgramActivity([wallpaper], {}), wallpaper);
+    expect(selectProgramActivity([wallpaper], {}), isNull);
+    expect(
+      selectProgramActivity(
+        [wallpaper],
+        {
+          wallpaper.id: const ActivityRule(
+            name: 'Wallpaper Engine',
+            kind: ActivityKind.application,
+          ),
+        },
+      ),
+      wallpaper,
+    );
   });
   test(
     'real game window outranks sibling processes; helper names excluded',

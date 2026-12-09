@@ -155,8 +155,9 @@ const focusedActivityPriority = 100;
 
 ActivityCandidate? selectProgramActivity(
   Iterable<ActivityCandidate> eligible,
-  Map<String, ActivityRule> rules,
-) {
+  Map<String, ActivityRule> rules, {
+  String? currentGameId,
+}) {
   int score(ActivityCandidate candidate) {
     final kind = sharedActivityKind(candidate, rules[candidate.id]);
     // Explicitly allowed utilities can still share, but should never replace
@@ -170,10 +171,29 @@ ActivityCandidate? selectProgramActivity(
   }
 
   ActivityCandidate? best;
+  ActivityCandidate? currentGame;
   for (final candidate in eligible) {
     final kind = sharedActivityKind(candidate, rules[candidate.id]);
-    if (kind == null || kind == ActivityKind.music) continue;
+    if (!candidate.running ||
+        !allowsActivitySharing(candidate, rules[candidate.id]) ||
+        kind == null ||
+        kind == ActivityKind.music) {
+      continue;
+    }
+    if (candidate.id == currentGameId &&
+        kind == ActivityKind.game &&
+        !isManualActivityUtility(candidate)) {
+      currentGame = candidate;
+    }
     if (best == null || score(candidate) > score(best)) best = candidate;
+  }
+  // Focus can select a different eligible program, but moving to SeND or an
+  // unshared window shouldn't make another background process take over.
+  if (currentGame != null &&
+      best != null &&
+      (best.priority < focusedActivityPriority ||
+          isManualActivityUtility(best))) {
+    return currentGame;
   }
   return best;
 }

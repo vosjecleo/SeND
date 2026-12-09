@@ -45,6 +45,34 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
+            "net.deltie.send/hosted_identity").setMethodCallHandler { call, result ->
+            if (call.method != "openYivi") {
+                result.notImplemented()
+                return@setMethodCallHandler
+            }
+            val wallet = call.arguments as? String
+            if (wallet == null || !Regex(
+                "https://deltie\\.net/send-yivi/irma/session/[A-Za-z0-9_-]{16,128}"
+            ).matches(wallet)) {
+                result.success(false)
+                return@setMethodCallHandler
+            }
+            val payload = org.json.JSONObject()
+                .put("u", wallet)
+                .put("irmaqr", "disclosing")
+                .toString()
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("irma://qr/json/${Uri.encode(payload)}"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+                .setPackage("org.irmacard.cardemu")
+                .putExtra("timestamp", System.currentTimeMillis())
+            try {
+                startActivity(intent)
+                result.success(true)
+            } catch (_: Exception) {
+                result.success(false)
+            }
+        }
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger,
             "net.deltie.send/network_privacy").setMethodCallHandler { call, result ->
             if (call.method != "setProxyPolicy") result.notImplemented()
             else try {

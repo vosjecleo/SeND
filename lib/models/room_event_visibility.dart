@@ -19,6 +19,13 @@ class RoomEventVisibility {
   bool visible(String roomId, CosmeticRoomEvent event) =>
       rooms[roomId]?[event.name] ?? defaults[event.name] ?? true;
 
+  // The original default shows events in the timeline without opting users
+  // into alerts. An explicit Show choice can opt in, including via inheritance.
+  bool membershipAlerts(String roomId) =>
+      (rooms[roomId]?[CosmeticRoomEvent.membership.name] ??
+          defaults[CosmeticRoomEvent.membership.name]) ==
+      true;
+
   RoomEventVisibility withValue(
     String? roomId,
     CosmeticRoomEvent event,

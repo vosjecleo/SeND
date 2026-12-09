@@ -355,7 +355,8 @@ class GifService {
     final account = _account;
     if (account == null) return;
     final legacy = await _deviceFavorites();
-    for (final gif in legacy) {
+    // The device list already starts with the newest favourite.
+    for (final gif in legacy.reversed) {
       await account.set('fav.gif:${gif.shareUrl}', gif.toJson());
     }
   }
@@ -524,7 +525,7 @@ class GifService {
     if (_accountScoped && account == null) return const [];
     if (account != null) {
       return account
-          .favourites('gif')
+          .favourites('gif', newestFirst: true)
           .map((id) => GifSearchResult.fromJson(account.get('fav.gif:$id')))
           .whereType<GifSearchResult>()
           .toList();
@@ -576,7 +577,7 @@ class GifService {
       if (add) {
         await account.set('fav.gif:${gif.shareUrl}', gif.toJson());
       } else {
-        for (final id in account.favourites('gif').toList()) {
+        for (final id in account.favourites('gif', limit: null)) {
           final saved = GifSearchResult.fromJson(account.get('fav.gif:$id'));
           if (saved != null && saved.matches(gif)) {
             await account.set('fav.gif:$id', null);
@@ -621,7 +622,7 @@ class GifService {
   }
 
   bool isFavorite(GifSearchResult gif) => _account != null
-      ? _account!.favourites('gif').any((id) {
+      ? _account!.favourites('gif', limit: null).any((id) {
           final saved = GifSearchResult.fromJson(_account!.get('fav.gif:$id'));
           return saved != null && saved.matches(gif);
         })

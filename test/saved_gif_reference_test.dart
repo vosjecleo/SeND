@@ -90,6 +90,59 @@ void main() {
     },
   );
   test(
+    'favourites are newest first across devices and re-favouriting moves to top',
+    () async {
+      final records = <String, Object?>{};
+      Future<PersonalData> openDevice() async {
+        FlutterSecureStorage.setMockInitialValues({});
+        final device = PersonalData(
+          account: '@me:test',
+          write: (key, value) async => records[key] = value,
+        );
+        await device.open(records);
+        addTearDown(device.close);
+        return device;
+      }
+
+      final service = GifService();
+      addTearDown(service.dispose);
+      GifSearchResult gif(String name) {
+        final uri = Uri.parse('https://static.klipy.com/$name.gif');
+        return GifSearchResult(title: name, previewUrl: uri, shareUrl: uri);
+      }
+
+      final first = await openDevice();
+      GifService.bind(first);
+      final oldest = gif('oldest'),
+          middle = gif('middle'),
+          newest = gif('newest');
+      await service.toggleFavorite(oldest);
+      await service.toggleFavorite(middle);
+      await first.flush();
+
+      final second = await openDevice();
+      GifService.bind(second);
+      await service.toggleFavorite(newest);
+      await second.flush();
+      expect((await service.favorites()).map((gif) => gif.title), [
+        'newest',
+        'middle',
+        'oldest',
+      ]);
+
+      await service.toggleFavorite(oldest);
+      await service.toggleFavorite(oldest);
+      await second.flush();
+      first.merge(Map.fromEntries(records.entries.toList().reversed));
+      GifService.bind(first);
+      expect((await service.favorites()).map((gif) => gif.title), [
+        'oldest',
+        'newest',
+        'middle',
+      ]);
+    },
+  );
+  test(
     'private preview cache cannot cross account switches or stale resolutions',
     () async {
       Future<PersonalData> account(String name) async {

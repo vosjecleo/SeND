@@ -90,6 +90,7 @@ class ActivityController extends ChangeNotifier {
   Completer<void>? _tickDone;
   bool _dead = false, _busy = false, _published = false;
   String? _fingerprint, _publishWarning;
+  String? _currentGameId;
   String? _lastUi;
   DateTime? _publishedAt, _publishAfter;
   Future<void> _saving = Future.value();
@@ -481,7 +482,17 @@ class ActivityController extends ChangeNotifier {
       final eligible = settings.share && canShare()
           ? candidates.where(_eligible).toList()
           : <ActivityCandidate>[];
-      final program = selectProgramActivity(eligible, settings.rules);
+      final program = selectProgramActivity(
+        eligible,
+        settings.rules,
+        currentGameId: _currentGameId,
+      );
+      _currentGameId =
+          program != null &&
+              sharedActivityKind(program, settings.rules[program.id]) ==
+                  ActivityKind.game
+          ? program.id
+          : null;
       final musicCandidates = eligible.where(
         (c) =>
             sharedActivityKind(c, settings.rules[c.id]) == ActivityKind.music,

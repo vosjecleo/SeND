@@ -36,6 +36,7 @@ import '../services/favourite_reactions_store.dart';
 import '../services/gif_service.dart';
 import 'personal_organisation.dart';
 import '../services/appimage_integration.dart';
+import 'hosted_identity_settings.dart';
 
 enum _SettingsPage {
   account,
@@ -97,11 +98,30 @@ Future<void> showDeltiecordNotificationSettings(
   ),
 );
 
+Future<void> showDeltiecordIdentitySettings(
+  BuildContext context,
+  ChatBackend backend,
+) => Navigator.of(context).push(
+  MaterialPageRoute<void>(
+    builder: (_) => _SettingsScreen(
+      backend: backend,
+      initialPage: _SettingsPage.encryption,
+      openIdentity: true,
+    ),
+    fullscreenDialog: true,
+  ),
+);
+
 class _SettingsScreen extends StatefulWidget {
-  const _SettingsScreen({required this.backend, this.initialPage});
+  const _SettingsScreen({
+    required this.backend,
+    this.initialPage,
+    this.openIdentity = false,
+  });
 
   final ChatBackend backend;
   final _SettingsPage? initialPage;
+  final bool openIdentity;
 
   @override
   State<_SettingsScreen> createState() => _SettingsScreenState();
@@ -117,6 +137,8 @@ class _SettingsScreenState extends State<_SettingsScreen> {
   bool _notificationDiagnostics = false;
   bool _loggingOut = false;
   String _settingsQuery = '';
+  late bool _identityOpen = widget.openIdentity;
+  bool _identityReminder = false;
   final _settingsSearch = TextEditingController();
   late final MicrophoneTestController _microphoneTest =
       MicrophoneTestController();
@@ -127,6 +149,17 @@ class _SettingsScreenState extends State<_SettingsScreen> {
   void initState() {
     super.initState();
     _loadPage(_page);
+    _reloadIdentityReminder();
+  }
+
+  Future<void> _reloadIdentityReminder() async {
+    final owner = backend.userId;
+    final state = await loadIdentityReminder(backend);
+    if (!mounted || owner != backend.userId) return;
+    setState(() {
+      _identityReminder =
+          state != null && state['verification'] != 'yivi_verified';
+    });
   }
 
   void _loadPage(_SettingsPage page) {
@@ -380,6 +413,17 @@ class _SettingsScreenState extends State<_SettingsScreen> {
             key: const ValueKey('settings-navigation-list'),
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             children: [
+              if (_identityReminder && _settingsQuery.isEmpty)
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.verified_user_outlined),
+                  title: const Text('Please verify your identity'),
+                  onTap: () => setState(() {
+                    _page = _SettingsPage.encryption;
+                    _identityOpen = true;
+                    if (mobile) _mobilePageOpen = true;
+                  }),
+                ),
               for (final group
                   in const <String, List<_SettingsPage>>{
                     'Everyday': [
@@ -480,6 +524,26 @@ class _SettingsScreenState extends State<_SettingsScreen> {
     ]),
     _SettingsPage.devices => _devices(),
     _SettingsPage.encryption => _section('Security', [
+      if (backend.hostedIdentity case final api?)
+        if (backend.userId case final owner?) ...[
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.verified_user_outlined),
+            title: const Text('Identity Verification'),
+            trailing: Icon(
+              _identityOpen ? Icons.expand_less : Icons.expand_more,
+            ),
+            onTap: () => setState(() => _identityOpen = !_identityOpen),
+          ),
+          if (_identityOpen)
+            HostedIdentitySettings(
+              key: ValueKey(owner),
+              api: api,
+              userId: owner,
+              onChanged: _reloadIdentityReminder,
+            ),
+          const Divider(),
+        ],
       OutlinedButton.icon(
         onPressed: () => showDialog<void>(
           context: context,
@@ -2300,7 +2364,7 @@ bool _matchesSettings(_SettingsPage page, String query) {
     _SettingsPage.serverStorage =>
       'server uploads quota delete prune storage disk capacity legacy',
     _SettingsPage.encryption =>
-      'security encryption recovery key password backup',
+      'security encryption recovery key password backup identity verification yivi email',
     _SettingsPage.devices => 'sessions sign out verification device',
     _SettingsPage.shortcuts => 'keyboard shortcuts bindings hotkeys',
     _SettingsPage.about =>

@@ -18,6 +18,7 @@ import '../services/attachment_admission.dart' as admission;
 import '../services/queued_message.dart';
 import '../services/media_gallery.dart';
 import '../models/saved_gif_reference.dart';
+import '../services/hosted_identity.dart';
 
 /// Matrix-independent application boundary consumed by Flutter widgets.
 ///
@@ -660,10 +661,9 @@ abstract class ChatBackend extends ChangeNotifier {
     required String username,
     required String password,
   });
-  Future<void> registerDeltiecordAccount({
-    required String username,
-    required String password,
-  }) async => throw UnsupportedError('Account registration is unavailable');
+  HostedIdentityClient? get hostedIdentity => null;
+  bool get dismissedIdentityReminder => false;
+  Future<void> dismissIdentityReminder() async {}
   Future<void> logout();
   void clearError();
   Future<void> refreshEncryptionSetup();

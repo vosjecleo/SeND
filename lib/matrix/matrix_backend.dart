@@ -22,6 +22,7 @@ import '../services/history_download.dart';
 import '../services/history_gap_recovery.dart';
 import '../services/history_scope.dart';
 import '../services/server_storage.dart';
+import '../services/hosted_identity.dart';
 import '../services/image_preparation.dart';
 import '../services/profile_image_upload.dart';
 import '../services/image_animation.dart';
@@ -1023,6 +1024,7 @@ class MatrixBackend extends ChatBackend {
   bool _conversationAtPresent = false;
   final Map<String, String?> _firstUnreadEventIds = {};
   final Map<String, String> _lastNotificationEventIds = {};
+  final Set<String> _notifiedMembershipEventIds = {};
   final Map<String, DateTime> _lastForegroundAlertAt = {};
   final Map<String, RoomPresentation> _roomPresentationOverrides = {};
   final Map<String, Map<String, dynamic>> _spaceChannelLayoutOverrides = {};
@@ -2257,10 +2259,40 @@ class MatrixBackend extends ChatBackend {
   );
 
   @override
-  Future<void> registerDeltiecordAccount({
-    required String username,
-    required String password,
-  }) => _registerDeltiecordAccount(username: username, password: password);
+  HostedIdentityClient? get hostedIdentity {
+    final client = _client;
+    final owner = client?.userID;
+    if (client == null ||
+        owner == null ||
+        !owner.endsWith(':deltie.net') ||
+        client.homeserver?.origin != hostedMatrixUrl ||
+        client.accessToken == null) {
+      return null;
+    }
+    return HostedIdentityClient(
+      client.httpClient,
+      matrixToken: () => identical(_client, client) && client.userID == owner
+          ? client.accessToken
+          : null,
+    );
+  }
+
+  static const _identityReminderType = 'net.deltiecord.identity_reminder';
+
+  @override
+  bool get dismissedIdentityReminder =>
+      _client?.accountData[_identityReminderType]?.content['dismissed_v1'] ==
+      true;
+
+  @override
+  Future<void> dismissIdentityReminder() async {
+    final client = _client;
+    final owner = client?.userID;
+    if (client == null || owner == null || hostedIdentity == null) return;
+    await client.setAccountData(owner, _identityReminderType, {
+      'dismissed_v1': true,
+    });
+  }
 
   @override
   Future<void> logout() => _logoutSession();

@@ -865,7 +865,16 @@ extension _MatrixMessages on MatrixBackend {
       await _prepareEncryptedSend(room);
       final transactionId =
           queuedTransactionId ?? _matrix.generateUniqueTransactionId();
-      final original = editMessageId == null ? null : _eventById(editMessageId);
+      final original = editMessageId == null
+          ? null
+          : _eventById(editMessageId) ?? await room.getEventById(editMessageId);
+      if (editMessageId != null &&
+          (original == null ||
+              original.room.id != room.id ||
+              original.redacted ||
+              original.type != EventTypes.Message)) {
+        throw StateError('The original message is unavailable for editing.');
+      }
       final replyId =
           replyToMessageId ??
           (original == null ? null : messageReplyTarget(original.content));
@@ -873,7 +882,30 @@ extension _MatrixMessages on MatrixBackend {
       late Future<String?> operation;
       final outgoingFormattedBody = formattedBody;
       final mentions = _mentionsFor(value, replyEvent, room);
-      if ((outgoingFormattedBody == null || outgoingFormattedBody.isEmpty) &&
+      final displayed = original?.hasAttachment == true && editMessageId != null
+          ? _currentAttachmentEvent(editMessageId)
+          : null;
+      final attachment = displayed?.hasAttachment == true
+          ? displayed
+          : original?.hasAttachment == true
+          ? original
+          : null;
+      if (attachment != null) {
+        operation = room.sendEvent(
+          attachmentCaptionReplacement(
+            attachment,
+            value,
+            formattedBody: outgoingFormattedBody,
+            mentions: mentions,
+          ),
+          inReplyTo: replyEvent,
+          threadRootEventId: threadRootEventId,
+          threadLastEventId: threadRootEventId,
+          editEventId: editMessageId,
+          txid: transactionId,
+        );
+      } else if ((outgoingFormattedBody == null ||
+              outgoingFormattedBody.isEmpty) &&
           mentions.isEmpty) {
         operation = room.sendTextEvent(
           value,

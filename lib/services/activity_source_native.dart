@@ -999,8 +999,11 @@ Future<List<ActivityCandidate>> _runningApplications(
   final focusedPid =
       await _hyprlandFocusedPid() ?? (await _activeX11GameWindow())?.pid;
   final ownUid = _linuxProcessUid('/proc/self');
+  final ownProcess = '/proc/$pid';
   for (final entry in Directory('/proc').listSync(followLinks: false)) {
-    if (!RegExp(r'/\d+$').hasMatch(entry.path)) continue;
+    if (entry.path == ownProcess || !RegExp(r'/\d+$').hasMatch(entry.path)) {
+      continue;
+    }
     try {
       if (ownUid == null || _linuxProcessUid(entry.path) != ownUid) continue;
       var executable = Link('${entry.path}/exe').resolveSymbolicLinksSync();
@@ -1302,6 +1305,7 @@ public class SendWindows {
   delegate bool WindowCallback(IntPtr window, IntPtr data);
   [DllImport("user32.dll")] static extern bool EnumWindows(WindowCallback callback, IntPtr data);
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr window);
+  [DllImport("user32.dll")] static extern bool IsIconic(IntPtr window);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
   [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
@@ -1313,7 +1317,7 @@ public class SendWindows {
   public static HashSet<uint> VisibleWindowProcesses() {
     var processes = new HashSet<uint>();
     EnumWindows(delegate(IntPtr window, IntPtr data) {
-      if (IsWindowVisible(window)) {
+      if (IsWindowVisible(window) || IsIconic(window)) {
         uint process;
         GetWindowThreadProcessId(window, out process);
         if (process != 0) processes.Add(process);
@@ -1406,7 +1410,7 @@ if ($javaProcesses.Count -gt 0) {
     }
     await errors;
     await process.exitCode;
-    return classifyWindowsActivitySnapshot(rows, catalogue, rules);
+    return classifyWindowsActivitySnapshot(rows, catalogue, rules, ownPid: pid);
   } catch (_) {
     return [];
   } finally {
@@ -1417,8 +1421,9 @@ if ($javaProcesses.Count -gt 0) {
 List<ActivityCandidate> classifyWindowsActivitySnapshot(
   List<Map<Object?, Object?>> rows,
   List<ActivityCandidate> catalogue,
-  Map<String, ActivityRule> rules,
-) {
+  Map<String, ActivityRule> rules, {
+  int? ownPid,
+}) {
   final javaClients = rows
       .map((row) => row['minecraftJavaPid'])
       .whereType<int>()
@@ -1429,6 +1434,7 @@ List<ActivityCandidate> classifyWindowsActivitySnapshot(
     for (final key in rules.keys) windowsActivityPathKey(key): key,
   };
   for (final row in rows) {
+    if (ownPid != null && row['pid'] == ownPid) continue;
     final path = row['id'];
     final name = row['name'];
     if (name is! String || name.isEmpty) continue;

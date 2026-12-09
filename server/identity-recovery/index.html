@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; form-action 'none'; base-uri 'none'">
+  <title>Reset your Deltie Matrix password</title>
+  <link rel="stylesheet" href="recover.css">
+  <script defer src="recover.js"></script>
+</head>
+<body>
+<main>
+  <h1>Reset your Deltie Matrix password</h1>
+  <p>This signs out your existing sessions. It doesn’t restore encryption keys or encrypted chat history.</p>
+  <form hidden>
+    <label>New password <input type="password" autocomplete="new-password" maxlength="512" required></label>
+    <label>Confirm password <input type="password" autocomplete="new-password" maxlength="512" required></label>
+    <button type="submit">Reset password</button>
+  </form>
+  <p role="status" id="status">Checking your reset link…</p>
+  <noscript>Enable JavaScript to use this reset link.</noscript>
+  <p><a href="https://chat.deltie.net">Back to SeND</a></p>
+</main>
+</body>
+</html>

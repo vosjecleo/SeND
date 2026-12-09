@@ -1,0 +1,36 @@
+# Merge the module entry into a staging homeserver.yaml; do not replace the
+# full Synapse configuration. This example does not enable any signup feature.
+modules:
+  - module: synapse_send_identity.SendIdentity
+    config:
+      enabled: false
+      minimum_age: 18
+      production_brp_accepted: false
+      production_passport_accepted: false
+      production_identity_card_accepted: false
+      dutch_nationality: false
+      requestor_url: "http://127.0.0.1:8088"
+      requestor_token_file: "/run/secrets/send-identity-requestor"
+      wallet_origin: "https://deltie.net"
+      wallet_path: "/send-yivi/irma/session/"
+      hmac_key_file: "/run/secrets/send-identity-hmac"
+      email_key_file: "/run/secrets/send-identity-email"
+      web_origins:
+        - "https://chat.deltie.net"
+      features:
+        yivi_registration: false
+        invite_registration: false
+        existing_account_verification: false
+        email_recovery: false
+        manual_review: false
+      # Use only authorised support links. Do not collect civil data here.
+      support: {}
+      # Required only when email_recovery is true. Set an approved SMTP relay:
+      # mail:
+      #   host: "smtp.protonmail.ch"
+      #   port: 587
+      #   security: "starttls"
+      #   sender: "recovery@deltie.net"
+      #   recovery_page: "https://deltie.net/send-recovery/"
+      #   username: "recovery@deltie.net"
+      #   password_file: "/run/secrets/send-identity-smtp"

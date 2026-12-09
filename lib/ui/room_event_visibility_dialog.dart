@@ -57,7 +57,7 @@ class _EventVisibilityDialogState extends State<_EventVisibilityDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Only changes your view; messages, security notices and moderation actions stay visible.',
+              'Messages, security notices and moderation actions stay visible. Choose Show for membership events to also get join and leave alerts, subject to your room notification settings.',
             ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,

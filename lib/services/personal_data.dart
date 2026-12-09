@@ -7,6 +7,8 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 const personalDataPrefix = 'net.deltiecord.personal.v1.';
 
+typedef _PersonalValue = ({int clock, String device, Object? value});
+
 /// Each installation owns a snapshot. Per-item logical clocks merge edits;
 /// cumulative per-installation counters cannot double-count sync replays.
 class PersonalData extends ChangeNotifier {
@@ -26,6 +28,7 @@ class PersonalData extends ChangeNotifier {
   Timer? _saveTimer;
   String? warning;
   Map<String, Object?>? _resolved;
+  Map<String, _PersonalValue>? _winning;
   String? _remoteFingerprint;
   DateTime? _retryAfter;
   Future<void> _storageQueue = Future.value();
@@ -120,6 +123,7 @@ class PersonalData extends ChangeNotifier {
     }
     _remoteFingerprint = fingerprint;
     _resolved = null;
+    _winning = null;
     _records.clear();
     _records.addAll(remote);
     _own = _valid(_own);
@@ -155,9 +159,9 @@ class PersonalData extends ChangeNotifier {
     if (_dirty && !_writing) unawaited(flush());
   }
 
-  Map<String, Object?> get values {
-    if (_resolved case final cached?) return cached;
-    final winning = <String, ({int clock, String device, Object? value})>{};
+  Map<String, _PersonalValue> get _winningValues {
+    if (_winning case final cached?) return cached;
+    final winning = <String, _PersonalValue>{};
     for (final record in _records.entries) {
       for (final entry in (record.value['values'] as Map? ?? {}).entries) {
         final value = entry.value as Map;
@@ -174,10 +178,12 @@ class PersonalData extends ChangeNotifier {
         }
       }
     }
-    return _resolved = Map.unmodifiable(
-      winning.map((key, value) => MapEntry(key, value.value)),
-    );
+    return _winning = winning;
   }
+
+  Map<String, Object?> get values => _resolved ??= Map.unmodifiable(
+    _winningValues.map((key, value) => MapEntry(key, value.value)),
+  );
 
   Object? get(String key) => values[key];
   Map<String, int> usage(String kind) {
@@ -194,16 +200,31 @@ class PersonalData extends ChangeNotifier {
     return result;
   }
 
-  List<String> favourites(String kind) => values.entries
-      .where(
-        (e) =>
-            e.key.startsWith('fav.$kind:') &&
-            e.value != null &&
-            e.value != false,
-      )
-      .map((e) => e.key.substring(kind.length + 5))
-      .take(100)
-      .toList();
+  List<String> favourites(
+    String kind, {
+    bool newestFirst = false,
+    int? limit = 100,
+  }) {
+    final prefix = 'fav.$kind:';
+    var entries = _winningValues.entries.where(
+      (e) =>
+          e.key.startsWith(prefix) &&
+          e.value.value != null &&
+          e.value.value != false,
+    );
+    if (newestFirst) {
+      entries = entries.toList()
+        ..sort((a, b) {
+          final byClock = b.value.clock.compareTo(a.value.clock);
+          if (byClock != 0) return byClock;
+          final byDevice = b.value.device.compareTo(a.value.device);
+          return byDevice != 0 ? byDevice : a.key.compareTo(b.key);
+        });
+    }
+    if (limit != null) entries = entries.take(limit);
+    return entries.map((e) => e.key.substring(prefix.length)).toList();
+  }
+
   bool archived(String room) => get('archive:$room') == true;
   bool pinned(String room) => get('pin:$room') == true;
   Map<String, String> get folders => {
@@ -294,6 +315,7 @@ class PersonalData extends ChangeNotifier {
 
   Future<void> _changed() async {
     _resolved = null;
+    _winning = null;
     _dirty = true;
     _records[eventType] = _own;
     notifyListeners();

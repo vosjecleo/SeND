@@ -48,6 +48,47 @@ have to upload media, enter optional profile details, enable activity sharing,
 or enable optional integrations. A feature that depends on information you
 choose not to provide will not work, but you can still use core messaging.
 
+### Identity verification and password recovery
+
+These features apply only when enabled for Deltie accounts. Existing accounts
+can continue using the service without verifying. An invitation can authorise
+registration but does not prove age or civil identity.
+
+If you verify with Yivi, the service temporarily processes your verified legal
+names, full date of birth, and verified email address. It may also process
+your birth city and whether you have Dutch nationality if shared from the Dutch
+personal-data card. For a passport or ID card, it checks that Yivi authenticated
+the chip. The service uses this information
+to check eligibility, prevent duplicate registrations, and configure password
+recovery. SeND does not request a citizen service number (BSN), home address,
+or document number. The wallet sends the proof to the verifier, not to the
+SeND app or other Matrix users. Yivi and the issuer handle obtaining the
+credential under their own privacy notices.
+
+We do not retain the raw disclosure or plaintext civil attributes. We retain
+a keyed, pseudonymous match derived from your names and date of birth, plus
+verification and age-eligibility status, the verification date, and an
+encrypted recovery email. If available, birth city and Dutch nationality are
+each kept only as separate keyed values. These records are not public profile data.
+They remain while needed to verify the account and provide recovery.
+An account erasure request removes these records from the active service;
+copies may remain in backups as described below.
+
+The operator's legitimate interests are reducing duplicate-account abuse and
+enforcing hosted signup eligibility. We use the verified mailbox to provide
+account recovery when you request it. Delivery of a reset email shares the
+recipient address and reset message with the mail services that carry it.
+Reset links expire after 15 minutes. A password reset does not restore your
+end-to-end encryption keys.
+
+Verification sessions expire after five minutes. If an automated check cannot
+approve signup, you can contact support for human review, including when a
+valid identity happens to share the same names and date of birth
+with someone else.
+Manual review records use a case reference and status, not the original
+disclosure, and expire after 90 days. Retry records for registration and
+password reset are kept for up to 24 hours.
+
 ## Who receives information
 
 Matrix shares information with participants and with homeservers that need it

@@ -10,6 +10,8 @@ import 'update_notes_dialog.dart';
 import 'deltiecord_theme.dart';
 import 'android_notification_setup.dart';
 import 'history_index_settings.dart';
+import 'hosted_identity_settings.dart';
+import 'settings_screen.dart';
 
 class FirstRunTourGate extends StatefulWidget {
   const FirstRunTourGate({
@@ -80,6 +82,7 @@ class _FirstRunTourGateState extends State<FirstRunTourGate> {
           } catch (_) {
             // An unavailable keyring must not prevent opening the app.
           }
+          if (mounted) await _showIdentity();
         });
         return;
       }
@@ -102,7 +105,14 @@ class _FirstRunTourGateState extends State<FirstRunTourGate> {
     if (index != null && !index.prompted) {
       await widget.backend.configureHistoryIndex(index.enabled);
     }
+    if (mounted) await _showIdentity();
   }
+
+  Future<void> _showIdentity() => maybeShowIdentityReminder(
+    context,
+    widget.backend,
+    () => showDeltiecordIdentitySettings(context, widget.backend),
+  );
 
   @override
   void dispose() {

@@ -1,7 +1,7 @@
 name: deltiecord
 description: A lightweight Matrix client with an old-school desktop focus.
 publish_to: none
-version: 0.9.43+145
+version: 0.9.44+146
 
 environment:
   sdk: ^3.12.0
@@ -28,6 +28,7 @@ dependencies:
   image: ^4.9.1
   image_picker: ^1.2.1
   photo_manager: ^3.12.0
+  qr: ^3.0.2
   matrix: 10.1.0
   markdown: ^7.3.1
   media_kit: ^1.2.6

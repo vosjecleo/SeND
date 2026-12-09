@@ -7,6 +7,7 @@ import '../models/chat_models.dart';
 import 'web_login_form.dart';
 import 'browser_login_dialog.dart';
 import 'socks_proxy_settings.dart';
+import 'hosted_signup.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({required this.backend, super.key});
@@ -22,26 +23,17 @@ class _LoginScreenState extends State<LoginScreen> {
   final _homeserver = TextEditingController(text: 'https://matrix.deltie.net');
   final _username = TextEditingController();
   final _password = TextEditingController();
-  final _passwordConfirmation = TextEditingController();
-  bool _registering = false;
   bool _showPassword = false;
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
-    if (_registering) {
-      await widget.backend.registerDeltiecordAccount(
-        username: _username.text.trim(),
-        password: _password.text,
-      );
-    } else {
-      final uri = normalizedHomeserverUri(_homeserver.text);
-      if (uri == null) return;
-      await widget.backend.login(
-        homeserver: uri,
-        username: normalizedMatrixLoginName(_username.text),
-        password: _password.text,
-      );
-    }
+    final uri = normalizedHomeserverUri(_homeserver.text);
+    if (uri == null) return;
+    await widget.backend.login(
+      homeserver: uri,
+      username: normalizedMatrixLoginName(_username.text),
+      password: _password.text,
+    );
     if (widget.backend.status == SessionStatus.signedIn) {
       TextInput.finishAutofillContext();
     }
@@ -52,7 +44,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _homeserver.dispose();
     _username.dispose();
     _password.dispose();
-    _passwordConfirmation.dispose();
     super.dispose();
   }
 
@@ -87,30 +78,27 @@ class _LoginScreenState extends State<LoginScreen> {
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 8),
-                        Text(
-                          _registering
-                              ? 'Create your deltie.net account'
-                              : 'Sign in to Matrix',
+                        const Text(
+                          'Sign in to Matrix',
                           textAlign: TextAlign.center,
                         ),
                         const SizedBox(height: 28),
-                        if (!_registering)
-                          TextButton.icon(
-                            onPressed: loading
-                                ? null
-                                : () => showDialog<void>(
-                                    context: context,
-                                    builder: (_) => BrowserLoginDialog(
-                                      backend: widget.backend,
-                                      homeserver: _homeserver.text,
-                                    ),
+                        TextButton.icon(
+                          onPressed: loading
+                              ? null
+                              : () => showDialog<void>(
+                                  context: context,
+                                  builder: (_) => BrowserLoginDialog(
+                                    backend: widget.backend,
+                                    homeserver: _homeserver.text,
                                   ),
-                            icon: const Icon(Icons.open_in_browser),
-                            label: const Text('SSO / browser sign-in'),
-                          ),
+                                ),
+                          icon: const Icon(Icons.open_in_browser),
+                          label: const Text('SSO / browser sign-in'),
+                        ),
                         if (kIsWeb)
                           WebLoginForm(
-                            registering: _registering,
+                            registering: false,
                             loading: loading,
                             onSubmit: (server, username, password) {
                               _homeserver.text = server;
@@ -120,39 +108,27 @@ class _LoginScreenState extends State<LoginScreen> {
                             },
                           )
                         else ...[
-                          if (_registering)
-                            const ListTile(
-                              contentPadding: EdgeInsets.zero,
-                              leading: Icon(Icons.dns_outlined),
-                              title: Text('matrix.deltie.net'),
-                              subtitle: Text(
-                                'New accounts currently use SeND’s homeserver.',
-                              ),
-                            )
-                          else
-                            TextFormField(
-                              controller: _homeserver,
-                              // A server address is configuration, not a login
-                              // credential for the browser's autofill group.
-                              autofillHints: null,
-                              keyboardType: TextInputType.url,
-                              autocorrect: false,
-                              textInputAction: TextInputAction.next,
-                              enabled: !loading,
-                              decoration: const InputDecoration(
-                                labelText: 'Homeserver',
-                                hintText: 'https://matrix.example.org',
-                                border: InputBorder.none,
-                              ),
-                              validator: (value) {
-                                final uri = normalizedHomeserverUri(
-                                  value ?? '',
-                                );
-                                return uri == null
-                                    ? 'Enter a valid homeserver address.'
-                                    : null;
-                              },
+                          TextFormField(
+                            controller: _homeserver,
+                            // A server address is configuration, not a login
+                            // credential for the browser's autofill group.
+                            autofillHints: null,
+                            keyboardType: TextInputType.url,
+                            autocorrect: false,
+                            textInputAction: TextInputAction.next,
+                            enabled: !loading,
+                            decoration: const InputDecoration(
+                              labelText: 'Homeserver',
+                              hintText: 'https://matrix.example.org',
+                              border: InputBorder.none,
                             ),
+                            validator: (value) {
+                              final uri = normalizedHomeserverUri(value ?? '');
+                              return uri == null
+                                  ? 'Enter a valid homeserver address.'
+                                  : null;
+                            },
+                          ),
                           const SizedBox(height: 12),
                           TextFormField(
                             controller: _username,
@@ -160,10 +136,8 @@ class _LoginScreenState extends State<LoginScreen> {
                             autocorrect: false,
                             textInputAction: TextInputAction.next,
                             enabled: !loading,
-                            decoration: InputDecoration(
-                              labelText: _registering
-                                  ? 'Choose a username'
-                                  : 'Username or Matrix ID',
+                            decoration: const InputDecoration(
+                              labelText: 'Username or Matrix ID',
                               border: InputBorder.none,
                             ),
                             validator: (value) {
@@ -171,27 +145,19 @@ class _LoginScreenState extends State<LoginScreen> {
                               if (username.isEmpty) {
                                 return 'Enter your username.';
                               }
-                              if (_registering &&
-                                  !isValidDeltiecordLocalpart(username)) {
-                                return 'Use lowercase letters, numbers, dots, hyphens, or underscores.';
-                              }
                               return null;
                             },
                           ),
                           const SizedBox(height: 12),
                           TextFormField(
                             controller: _password,
-                            autofillHints: [
-                              _registering
-                                  ? AutofillHints.newPassword
-                                  : AutofillHints.password,
-                            ],
+                            autofillHints: const [AutofillHints.password],
                             enabled: !loading,
                             obscureText: !_showPassword,
                             autocorrect: false,
                             enableSuggestions: false,
                             onFieldSubmitted: (_) {
-                              if (!loading && !_registering) _submit();
+                              if (!loading) _submit();
                             },
                             decoration: InputDecoration(
                               labelText: 'Password',
@@ -214,25 +180,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                 ? 'Enter your password.'
                                 : null,
                           ),
-                          if (_registering) ...[
-                            const SizedBox(height: 12),
-                            TextFormField(
-                              controller: _passwordConfirmation,
-                              autofillHints: const [AutofillHints.newPassword],
-                              enabled: !loading,
-                              obscureText: !_showPassword,
-                              onFieldSubmitted: (_) {
-                                if (!loading) _submit();
-                              },
-                              decoration: const InputDecoration(
-                                labelText: 'Confirm password',
-                                border: InputBorder.none,
-                              ),
-                              validator: (value) => value != _password.text
-                                  ? 'Passwords do not match.'
-                                  : null,
-                            ),
-                          ],
                           if (widget.backend.error case final error?) ...[
                             const SizedBox(height: 12),
                             Text(
@@ -247,15 +194,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             onPressed: loading ? null : _submit,
                             child: Padding(
                               padding: const EdgeInsets.symmetric(vertical: 11),
-                              child: Text(
-                                loading
-                                    ? _registering
-                                          ? 'Creating account…'
-                                          : 'Signing in…'
-                                    : _registering
-                                    ? 'Create account'
-                                    : 'Sign in',
-                              ),
+                              child: Text(loading ? 'Signing in…' : 'Sign in'),
                             ),
                           ),
                         ],
@@ -271,14 +210,28 @@ class _LoginScreenState extends State<LoginScreen> {
                         TextButton(
                           onPressed: loading
                               ? null
-                              : () {
+                              : () async {
                                   widget.backend.clearError();
-                                  setState(() => _registering = !_registering);
+                                  final username = await showHostedSignup(
+                                    context,
+                                  );
+                                  if (!context.mounted || username == null) {
+                                    return;
+                                  }
+                                  _homeserver.text =
+                                      'https://matrix.deltie.net';
+                                  _username.text = username;
+                                  _password.clear();
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'Account created. Sign in with your new password.',
+                                      ),
+                                    ),
+                                  );
                                 },
-                          child: Text(
-                            _registering
-                                ? 'I already have an account'
-                                : 'Create a deltie.net account',
+                          child: const Text(
+                            'Create or recover a deltie.net account',
                           ),
                         ),
                       ],
