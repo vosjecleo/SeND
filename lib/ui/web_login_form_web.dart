@@ -12,10 +12,12 @@ class WebLoginForm extends StatefulWidget {
     required this.registering,
     required this.loading,
     required this.onSubmit,
+    this.createdUsername,
     super.key,
   });
   final bool registering;
   final bool loading;
+  final String? createdUsername;
   final void Function(String server, String username, String password) onSubmit;
   @override
   State<WebLoginForm> createState() => _WebLoginFormState();
@@ -37,6 +39,8 @@ class _WebLoginFormState extends State<WebLoginForm> {
   late final JSFunction _serverListener;
   final _eyeButtons = <web.HTMLInputElement, web.HTMLButtonElement>{};
   final _eyeListeners = <web.HTMLButtonElement, JSFunction>{};
+  web.ResizeObserver? _resizeObserver;
+  double _formHeight = 260;
 
   // Flutter widget tests do not attach HTML platform views to the real DOM.
   @visibleForTesting
@@ -50,9 +54,9 @@ class _WebLoginFormState extends State<WebLoginForm> {
     // POST is defense in depth against accidental URL/query-string disclosure.
     _form.method = 'post';
     _form.style.cssText =
-        'width:100%;height:100%;display:flex;flex-direction:column;gap:12px;box-sizing:border-box;font-family:Arial,sans-serif;';
+        'width:100%;display:flex;flex-direction:column;gap:12px;box-sizing:border-box;font-family:Arial,sans-serif;';
     _root.style.cssText =
-        'width:100%;height:100%;font-family:Arial,sans-serif;';
+        'width:100%;display:flow-root;font-family:Arial,sans-serif;';
     _addField(_server, 'homeserver', 'Homeserver', 'url', 'off');
     _server.value = 'https://matrix.deltie.net';
     _server.setAttribute('inputmode', 'url');
@@ -93,6 +97,7 @@ class _WebLoginFormState extends State<WebLoginForm> {
     _addEye(_password);
     _addEye(_confirmation);
     _submit.type = 'submit';
+    _username.value = widget.createdUsername ?? '';
     _form.appendChild(_submit);
     _submitListener = ((web.Event event) {
       event.preventDefault();
@@ -144,12 +149,30 @@ class _WebLoginFormState extends State<WebLoginForm> {
     _labels[input]!.appendChild(row);
     row.appendChild(input);
     final button = web.HTMLButtonElement()..type = 'button';
-    button.textContent = '👁︎';
+    const svgNamespace = 'http://www.w3.org/2000/svg';
+    final icon = web.document.createElementNS(svgNamespace, 'svg')
+      ..setAttribute('width', '20')
+      ..setAttribute('height', '20')
+      ..setAttribute('viewBox', '0 0 24 24')
+      ..setAttribute('aria-hidden', 'true');
+    final outline = web.document.createElementNS(svgNamespace, 'path')
+      ..setAttribute('d', 'M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6S2 12 2 12Z')
+      ..setAttribute('fill', 'none')
+      ..setAttribute('stroke', 'currentColor')
+      ..setAttribute('stroke-width', '1.6');
+    final pupil = web.document.createElementNS(svgNamespace, 'circle')
+      ..setAttribute('cx', '12')
+      ..setAttribute('cy', '12')
+      ..setAttribute('r', '2.5')
+      ..setAttribute('fill', 'currentColor');
+    icon.appendChild(outline);
+    icon.appendChild(pupil);
+    button.appendChild(icon);
     button.title = 'Show password';
     button.setAttribute('aria-label', 'Show password');
     button.setAttribute('aria-pressed', 'false');
     button.style.cssText =
-        'position:absolute;right:4px;width:40px;height:40px;border:0;background:transparent;color:inherit;font-size:22px;cursor:pointer;';
+        'position:absolute;right:4px;width:40px;height:40px;display:grid;place-items:center;border:0;background:transparent;color:inherit;cursor:pointer;';
     final listener = ((web.Event event) {
       event.preventDefault();
       final visible = input.type == 'password';
@@ -189,6 +212,12 @@ class _WebLoginFormState extends State<WebLoginForm> {
   @override
   void didUpdateWidget(WebLoginForm oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.createdUsername case final username?
+        when username != oldWidget.createdUsername) {
+      _server.value = 'https://matrix.deltie.net';
+      _username.value = username;
+      _password.value = '';
+    }
     if (oldWidget.registering != widget.registering) {
       _password.value = '';
       _confirmation.value = '';
@@ -243,14 +272,27 @@ class _WebLoginFormState extends State<WebLoginForm> {
     _submit.style.cssText =
         'min-height:48px;margin-top:6px;border:0;border-radius:24px;background:${_css(colors.primary)};color:${_css(colors.onPrimary)};font:16px Arial,sans-serif;cursor:pointer;';
     return SizedBox(
-      height: _serverSettings.open ? 380 : 320,
+      height: _formHeight,
       child: HtmlElementView.fromTagName(
         tagName: 'div',
         onElementCreated: (element) {
           final host = element as web.HTMLElement;
           host.style.cssText = 'width:100%;height:100%;';
-          host.style.overflowY = 'auto';
           host.appendChild(_root);
+          // Measure the natural HTML height so Flutter's outer page handles
+          // scrolling, including when homeserver details open or wrap.
+          _resizeObserver?.disconnect();
+          _resizeObserver = web.ResizeObserver(
+            (() {
+              final height = _root
+                  .getBoundingClientRect()
+                  .height
+                  .ceilToDouble();
+              if (mounted && height > 0 && height != _formHeight) {
+                setState(() => _formHeight = height);
+              }
+            }).toJS,
+          )..observe(_root);
         },
       ),
     );
@@ -258,6 +300,7 @@ class _WebLoginFormState extends State<WebLoginForm> {
 
   @override
   void dispose() {
+    _resizeObserver?.disconnect();
     _form.removeEventListener('submit', _submitListener);
     _server.removeEventListener('input', _serverListener);
     for (final entry in _eyeListeners.entries) {

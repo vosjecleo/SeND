@@ -12,7 +12,7 @@ try {
   // throttle RAF while Flutter's platform-view/semantics layers are replaced;
   // the form has already switched by the time a RAF-based wait times out.
   const waitForDOM = predicate => page.waitForFunction(predicate, {polling: 100});
-  await page.setViewport({width: 1100, height: 900});
+  await page.setViewport({width: 1920, height: 940});
   const logins = [];
   let registrations = 0;
   let hostedRegistrations = 0;
@@ -44,8 +44,10 @@ try {
     if (url.pathname === '/api/send/identity/v1/policy') {
       return respond(200, {
         api_version: 1, homeserver: 'https://matrix.deltie.net',
-        server_name: 'deltie.net', minimum_age: 18, yivi_sources: [],
-        features: {invite_registration: inviteRegistrationEnabled},
+        server_name: 'deltie.net', minimum_age: 18,
+        yivi_sources: inviteRegistrationEnabled ? ['brp'] : [],
+        features: {yivi_registration: inviteRegistrationEnabled,
+          invite_registration: inviteRegistrationEnabled},
       });
     }
     if (url.pathname.startsWith('/api/send/identity/v1/registrations')) {
@@ -81,6 +83,18 @@ try {
   }));
   assert.deepEqual(attributes, {method: 'post', user: 'username',
     password: 'current-password', type: 'password', labelled: true});
+  const formFits = () => waitForDOM(() => {
+    const root = document.querySelector('#deltiecord-login')?.parentElement;
+    const host = root?.parentElement;
+    return host && getComputedStyle(host).overflowY !== 'auto' &&
+      Math.abs(host.clientHeight - root.getBoundingClientRect().height) <= 1;
+  });
+  await formFits();
+  await page.click('details > summary');
+  await waitForDOM(() => document.querySelector('#deltiecord-homeserver').closest('details').open);
+  await formFits();
+  await page.click('details > summary');
+  await formFits();
   const fill = (values) => page.evaluate(values => {
     for (const [id, value] of Object.entries(values)) {
       document.getElementById(`deltiecord-${id}`).value = value;
@@ -94,7 +108,7 @@ try {
   assert.equal(logins[0]?.password, 'not-a-real-password');
   await waitForDOM(() => !document.querySelector('#deltiecord-login button[type=submit]').disabled);
   await page.$eval('flt-semantics-placeholder', node => node.click());
-  const signupButton = () => page.waitForSelector('::-p-text(Create or recover a deltie.net account)');
+  const signupButton = () => page.waitForSelector('::-p-text(Create an account on Deltie)');
   const toggle = await signupButton();
   // Enabling Flutter semantics can relayout the platform-view form. Wait for
   // the semantic button geometry to settle before generating a pointer event.
@@ -102,13 +116,18 @@ try {
   await toggle.click();
   const disabled = '::-p-text(Hosted signup is currently unavailable.)';
   const closeSignup = async () => {
-    await (await page.waitForSelector('::-p-text(Close)')).click();
+    await (await page.waitForSelector('::-p-text(Back to sign in)')).click();
     await page.waitForSelector('::-p-text(Create a Deltie account)', {hidden: true});
   };
   await page.waitForSelector(disabled);
   await closeSignup();
   inviteRegistrationEnabled = true;
+  await page.setViewport({width: 390, height: 720});
   await (await signupButton()).click();
+  await page.waitForSelector('::-p-text(Verify with Yivi to register.)');
+  await (await page.waitForSelector('::-p-text(Invitation)')).click();
+  await page.waitForSelector('::-p-text(Use the single-use invitation code you received.)');
+  assert.equal(await page.evaluate(() => Boolean(document.querySelector('[aria-modal=true]'))), false);
   await (await page.waitForSelector('::-p-text(Create account)')).click();
   await page.waitForSelector('::-p-text(Choose a username.)');
   await closeSignup();

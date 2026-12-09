@@ -21,10 +21,9 @@ Future<void> showUpdateNotes(BuildContext context) => showDialog<void>(
           ),
           child: const Text(
             'SeND $deltiecordVersion, build $deltiecordBuildNumber\n\n'
-            '• Add Yivi verification for Deltie accounts\n\n'
-            '• Show recently favourited GIFs first\n\n'
-            '• Keep attachments when editing captions\n\n'
-            '• Keep sharing your running game when you switch to SeND',
+            '• Give Deltie signup its own screen with more room for the form\n\n'
+            '• Remove the extra scrollbar from web sign-in\n\n'
+            '• Fix the show-password icon on the web',
           ),
         ),
       ),

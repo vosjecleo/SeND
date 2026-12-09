@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show TextInput;
 import 'package:http/http.dart' as http;
 
 import '../services/hosted_identity.dart';
 import 'hosted_identity_dialog.dart';
 
 Future<String?> showHostedSignup(BuildContext context) =>
-    showDialog<String>(context: context, builder: (_) => const _HostedSignup());
+    Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => const _HostedSignup()),
+    );
 
 Future<void> showHostedPasswordRecovery(
   BuildContext context,
@@ -96,6 +100,7 @@ class _HostedSignupState extends State<_HostedSignup> {
       );
       if (!mounted) return;
       if (result['status'] == 'created' && result['user_id'] is String) {
+        TextInput.finishAutofillContext();
         Navigator.pop(context, result['user_id']);
       } else {
         setState(
@@ -145,111 +150,183 @@ class _HostedSignupState extends State<_HostedSignup> {
     final invite =
         policy != null && hostedIdentityEnabled(policy, 'invite_registration');
     final locked = _inProgress || _retryKey != null;
-    return AlertDialog(
-      title: const Text('Create a Deltie account'),
-      scrollable: true,
-      content: SizedBox(
-        width: 420,
-        child: Form(
-          key: _form,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (policy == null && _message == null)
-                const Center(child: CircularProgressIndicator()),
-              if (policy != null && !yivi && !invite)
-                const Text(
-                  'Hosted signup is currently unavailable. You can still sign in to Matrix.',
-                ),
-              if (yivi || invite) ...[
-                if (yivi && invite)
-                  SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: false, label: Text('Yivi')),
-                      ButtonSegment(value: true, label: Text('Invitation')),
-                    ],
-                    selected: {_useInvite},
-                    onSelectionChanged: locked
-                        ? null
-                        : (value) => setState(() => _useInvite = value.first),
+    final theme = Theme.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Card(
+                margin: EdgeInsets.zero,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 24,
+                    vertical: 28,
                   ),
-                if (!_useInvite && yivi)
-                  Text(
-                    'Verify with Yivi to register. Minimum age: ${policy['minimum_age']}.',
-                  ),
-                TextFormField(
-                  controller: _username,
-                  enabled: !locked,
-                  autocorrect: false,
-                  decoration: const InputDecoration(labelText: 'Username'),
-                  validator: (value) => value == null || value.trim().isEmpty
-                      ? 'Choose a username.'
-                      : null,
-                ),
-                if (_useInvite)
-                  TextFormField(
-                    controller: _invitation,
-                    enabled: !locked,
-                    obscureText: true,
-                    autocorrect: false,
-                    enableSuggestions: false,
-                    decoration: const InputDecoration(
-                      labelText: 'Invitation code',
+                  child: AutofillGroup(
+                    onDisposeAction: AutofillContextAction.cancel,
+                    child: Form(
+                      key: _form,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: TextButton.icon(
+                              onPressed: () => Navigator.pop(context),
+                              icon: const Icon(Icons.arrow_back),
+                              label: const Text('Back to sign in'),
+                            ),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Create a Deltie account',
+                            style: theme.textTheme.headlineSmall,
+                          ),
+                          const SizedBox(height: 20),
+                          if (policy == null && _message == null)
+                            const Center(child: CircularProgressIndicator()),
+                          if (policy != null && !yivi && !invite)
+                            const Text(
+                              'Hosted signup is currently unavailable. You can still sign in to Matrix.',
+                            ),
+                          if (yivi || invite) ...[
+                            if (yivi && invite)
+                              SegmentedButton<bool>(
+                                expandedInsets: EdgeInsets.zero,
+                                segments: const [
+                                  ButtonSegment(
+                                    value: false,
+                                    label: Text('Yivi'),
+                                  ),
+                                  ButtonSegment(
+                                    value: true,
+                                    label: Text('Invitation'),
+                                  ),
+                                ],
+                                selected: {_useInvite},
+                                onSelectionChanged: locked
+                                    ? null
+                                    : (value) => setState(
+                                        () => _useInvite = value.first,
+                                      ),
+                              ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _useInvite
+                                  ? 'Use the single-use invitation code you received.'
+                                  : 'Verify with Yivi to register. Minimum age: ${policy['minimum_age']}.',
+                              style: theme.textTheme.bodyMedium,
+                            ),
+                            const SizedBox(height: 24),
+                            TextFormField(
+                              controller: _username,
+                              enabled: !locked,
+                              autocorrect: false,
+                              autofillHints: const [AutofillHints.newUsername],
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: 'Username',
+                              ),
+                              validator: (value) =>
+                                  value == null || value.trim().isEmpty
+                                  ? 'Choose a username.'
+                                  : null,
+                            ),
+                            const SizedBox(height: 16),
+                            if (_useInvite) ...[
+                              TextFormField(
+                                controller: _invitation,
+                                enabled: !locked,
+                                obscureText: true,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                textInputAction: TextInputAction.next,
+                                decoration: const InputDecoration(
+                                  labelText: 'Invitation code',
+                                ),
+                                validator: (value) =>
+                                    value == null || value.trim().isEmpty
+                                    ? 'Enter your invitation code.'
+                                    : null,
+                              ),
+                              const SizedBox(height: 16),
+                            ],
+                            TextFormField(
+                              controller: _password,
+                              enabled: !locked,
+                              obscureText: true,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              autofillHints: const [AutofillHints.newPassword],
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: 'New password',
+                              ),
+                              validator: (value) =>
+                                  value == null || value.isEmpty
+                                  ? 'Choose a password.'
+                                  : null,
+                            ),
+                            const SizedBox(height: 16),
+                            TextFormField(
+                              controller: _confirm,
+                              enabled: !locked,
+                              obscureText: true,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              autofillHints: const [AutofillHints.newPassword],
+                              decoration: const InputDecoration(
+                                labelText: 'Confirm password',
+                              ),
+                              validator: (value) => value != _password.text
+                                  ? 'Passwords don’t match.'
+                                  : null,
+                            ),
+                          ],
+                          if (_message case final message?) ...[
+                            const SizedBox(height: 12),
+                            Semantics(liveRegion: true, child: Text(message)),
+                          ],
+                          if (yivi || invite) ...[
+                            const SizedBox(height: 24),
+                            FilledButton(
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size.fromHeight(48),
+                              ),
+                              onPressed: _inProgress ? null : _submit,
+                              child: Text(
+                                _retryKey != null ? 'Retry' : 'Create account',
+                              ),
+                            ),
+                          ],
+                          if (policy != null) ...[
+                            const SizedBox(height: 12),
+                            IdentitySupport(policy: policy),
+                            if (hostedIdentityEnabled(policy, 'email_recovery'))
+                              TextButton(
+                                onPressed: () => showHostedPasswordRecovery(
+                                  context,
+                                  _api,
+                                  policy,
+                                ),
+                                child: const Text(
+                                  'Recover an existing account',
+                                ),
+                              ),
+                          ],
+                        ],
+                      ),
                     ),
-                    validator: (value) => value == null || value.trim().isEmpty
-                        ? 'Enter your invitation code.'
-                        : null,
                   ),
-                TextFormField(
-                  controller: _password,
-                  enabled: !locked,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(labelText: 'New password'),
-                  validator: (value) => value == null || value.isEmpty
-                      ? 'Choose a password.'
-                      : null,
                 ),
-                TextFormField(
-                  controller: _confirm,
-                  enabled: !locked,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Confirm password',
-                  ),
-                  validator: (value) =>
-                      value != _password.text ? 'Passwords don’t match.' : null,
-                ),
-              ],
-              if (_message case final message?) Text(message),
-              if (policy != null) ...[
-                IdentitySupport(policy: policy),
-                if (hostedIdentityEnabled(policy, 'email_recovery'))
-                  TextButton(
-                    onPressed: () =>
-                        showHostedPasswordRecovery(context, _api, policy),
-                    child: const Text('Recover an existing account'),
-                  ),
-              ],
-            ],
+              ),
+            ),
           ),
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('Close'),
-        ),
-        if (yivi || invite)
-          FilledButton(
-            onPressed: _inProgress ? null : _submit,
-            child: Text(_retryKey != null ? 'Retry' : 'Create account'),
-          ),
-      ],
     );
   }
 }

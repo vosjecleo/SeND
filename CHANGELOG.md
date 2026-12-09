@@ -3,6 +3,16 @@
 Changes are listed newest first. Each entry describes that release, including
 its known limitations at the time. For current issues, see [Known issues](KNOWN_ISSUES.md).
 
+## SeND 0.9.44 build 147 - Hotfix (2026-12-10)
+
+- Give Deltie signup its own screen, with more room for the Yivi and
+  invitation forms and a clear way back to sign-in.
+- Remove the extra scrollbar from web sign-in and fix its password
+  visibility icon. Keep browser autofill working.
+
+Latest only; Stable is unchanged. No client database migration or homeserver
+update is required.
+
 ## SeND 0.9.44 build 146 (2026-12-09)
 
 - Add Yivi verification, invitation signup and recovery by verified email for

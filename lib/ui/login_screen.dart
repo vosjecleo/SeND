@@ -24,6 +24,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _username = TextEditingController();
   final _password = TextEditingController();
   bool _showPassword = false;
+  String? _createdUsername;
 
   Future<void> _submit() async {
     if (!_formKey.currentState!.validate()) return;
@@ -100,6 +101,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           WebLoginForm(
                             registering: false,
                             loading: loading,
+                            createdUsername: _createdUsername,
                             onSubmit: (server, username, password) {
                               _homeserver.text = server;
                               _username.text = username;
@@ -220,8 +222,13 @@ class _LoginScreenState extends State<LoginScreen> {
                                   }
                                   _homeserver.text =
                                       'https://matrix.deltie.net';
-                                  _username.text = username;
+                                  _username.text = normalizedMatrixLoginName(
+                                    username,
+                                  );
                                   _password.clear();
+                                  setState(
+                                    () => _createdUsername = _username.text,
+                                  );
                                   ScaffoldMessenger.of(context).showSnackBar(
                                     const SnackBar(
                                       content: Text(
@@ -230,9 +237,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                     ),
                                   );
                                 },
-                          child: const Text(
-                            'Create or recover a deltie.net account',
-                          ),
+                          child: const Text('Create an account on Deltie'),
                         ),
                       ],
                     ),
