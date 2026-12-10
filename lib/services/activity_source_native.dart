@@ -41,11 +41,14 @@ class DesktopActivitySource {
   final _windowsIcons = _WindowsActivityIcons();
   final _nativeMusic = NativeMusicRetention();
   final _linuxGameIcons = <String, Uint8List>{};
+  Map<String, String> _linuxSteamExecutables = {};
 
   Future<List<ActivityCandidate>> scan(ActivitySettings settings) async {
     if (_disposed || !supported || !settings.detect) {
       _windowsIcons.clear();
       _nativeMusic.clear();
+      _linuxSteamExecutables = {};
+      _linuxGameIcons.clear();
       _clearWindowsCatalogue();
       await _closeRpc();
       return [];
@@ -89,11 +92,14 @@ class DesktopActivitySource {
         ? readWindowsMusic()
         : Future<NativeMusicSample>.value(const NativeMusicSample(null));
     var detected = await Isolate.run(
-      ActivityProcessScan(catalogue, rules).call,
+      ActivityProcessScan(catalogue, rules, _linuxSteamExecutables).call,
     );
     if (Platform.isWindows && !_disposed) {
       detected = _windowsIcons.decorate(detected);
     } else if (Platform.isLinux && !_disposed) {
+      _linuxSteamExecutables = {
+        for (final item in detected) ?item.steamAppId: item.id,
+      };
       _linuxGameIcons.removeWhere(
         (id, _) => !detected.any((item) => item.id == id),
       );
@@ -983,21 +989,31 @@ Future<Uint8List?> _linuxRunningGameIcon(String executable) async {
 }
 
 class ActivityProcessScan {
-  const ActivityProcessScan(this.catalogue, this.rules);
+  const ActivityProcessScan(
+    this.catalogue,
+    this.rules, [
+    this.previousSteamExecutables = const {},
+  ]);
   final List<ActivityCandidate> catalogue;
   final Map<String, ActivityRule> rules;
+  final Map<String, String> previousSteamExecutables;
   Future<List<ActivityCandidate>> call() =>
-      _runningApplications(catalogue, rules);
+      _runningApplications(catalogue, rules, previousSteamExecutables);
 }
 
 Future<List<ActivityCandidate>> _runningApplications(
   List<ActivityCandidate> catalogue,
   Map<String, ActivityRule> rules,
+  Map<String, String> previousSteamExecutables,
 ) async {
   if (Platform.isWindows) return _windowsApplications(catalogue, rules);
   final result = <String, ActivityCandidate>{};
-  final focusedPid =
-      await _hyprlandFocusedPid() ?? (await _activeX11GameWindow())?.pid;
+  final hyprland = await _hyprlandActiveWindow();
+  final focusedPid = hyprland == null
+      ? (await _activeX11GameWindow())?.pid
+      : hyprland.isSend
+      ? null
+      : hyprland.pid;
   final ownUid = _linuxProcessUid('/proc/self');
   final ownProcess = '/proc/$pid';
   final ownExecutable = _resolvedLinuxPath('/proc/self/exe');
@@ -1009,7 +1025,10 @@ Future<List<ActivityCandidate>> _runningApplications(
       if (ownUid == null || _linuxProcessUid(entry.path) != ownUid) continue;
       var executable = Link('${entry.path}/exe').resolveSymbolicLinksSync();
       // Another instance of SeND is not an activity either.
-      if (executable == ownExecutable) continue;
+      if (executable == ownExecutable ||
+          isSendActivityWindowClass(p.basename(executable))) {
+        continue;
+      }
       var match = matchRunningActivity(executable, catalogue);
       final executableIcon = match?.steamAppId == null
           ? match?.iconBytes
@@ -1141,10 +1160,13 @@ Future<List<ActivityCandidate>> _runningApplications(
       );
     } catch (_) {}
   }
-  return rankActivities(result.values);
+  return rankActivities(
+    result.values,
+    previousSteamExecutables: previousSteamExecutables,
+  );
 }
 
-Future<int?> _hyprlandFocusedPid() async {
+Future<({int pid, bool isSend})?> _hyprlandActiveWindow() async {
   if (Platform.environment['HYPRLAND_INSTANCE_SIGNATURE']?.isNotEmpty != true) {
     return null;
   }
@@ -1160,7 +1182,12 @@ Future<int?> _hyprlandFocusedPid() async {
     if (output[2] != 0) return null;
     final window = jsonDecode(output[0]! as String);
     final pid = window is Map ? window['pid'] : null;
-    return pid is int && pid > 0 ? pid : null;
+    if (window is! Map || pid is! int || pid <= 0) return null;
+    final isSend = [
+      window['class'],
+      window['initialClass'],
+    ].whereType<String>().any(isSendActivityWindowClass);
+    return (pid: pid, isSend: isSend);
   } catch (_) {
     process?.kill();
     return null;

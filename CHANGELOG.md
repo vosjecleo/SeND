@@ -3,6 +3,16 @@
 Changes are listed newest first. Each entry describes that release, including
 its known limitations at the time. For current issues, see [Known issues](KNOWN_ISSUES.md).
 
+## SeND 0.9.44 build 148 (2026-12-10)
+
+- Show the notes for every skipped build when updating, newest first in
+  one scrollable list.
+- Keep the selected Steam or Proton game while it is still running when
+  focus moves away. Ignore SeND's own window in Hyprland activity detection.
+
+Latest only; Stable is unchanged. No client database migration or homeserver
+update is required.
+
 ## SeND 0.9.44 build 147 - Hotfix (2026-12-10)
 
 - Give Deltie signup its own screen, with more room for the Yivi and

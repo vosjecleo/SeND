@@ -448,6 +448,36 @@ void main() {
       expect(isActivityHelper('/usr/bin/wineserver'), isTrue);
     },
   );
+  test('a running Proton game keeps its executable when SeND takes focus', () {
+    const appId = '1174180';
+    const game = ActivityCandidate(
+      id: '/games/RDR2.exe',
+      name: 'Red Dead Redemption 2',
+      kind: ActivityKind.game,
+      steamAppId: appId,
+      priority: 20,
+    );
+    const launcher = ActivityCandidate(
+      id: '/games/PlayRDR2.exe',
+      name: 'Red Dead Redemption 2',
+      kind: ActivityKind.game,
+      steamAppId: appId,
+      priority: 20,
+    );
+    expect(isSendActivityWindowClass('net.deltie.deltiecord'), isTrue);
+    expect(isSendActivityWindowClass('deltiecord'), isTrue);
+    expect(isSendActivityWindowClass('steam_app_1174180'), isFalse);
+    expect(rankActivities([launcher, game]).single, launcher);
+    final running = rankActivities(
+      [launcher, game],
+      previousSteamExecutables: {appId: game.id},
+    );
+    expect(selectProgramActivity(running, {}, currentGameId: game.id), game);
+    expect(
+      rankActivities([launcher], previousSteamExecutables: {appId: game.id}),
+      [launcher],
+    );
+  });
   test(
     'repeated worker scans work while this source owns a live IPC socket',
     () async {

@@ -200,15 +200,34 @@ ActivityCandidate? selectProgramActivity(
 
 /// Ranking is local only. Prefer a game's real window and retain deterministic
 /// results when several helper processes belong to the same installation.
-List<ActivityCandidate> rankActivities(Iterable<ActivityCandidate> candidates) {
+List<ActivityCandidate> rankActivities(
+  Iterable<ActivityCandidate> candidates, {
+  Map<String, String> previousSteamExecutables = const {},
+}) {
   final ranked = candidates.toList()
     ..sort((a, b) {
       final priority = b.priority.compareTo(a.priority);
       return priority != 0 ? priority : a.id.compareTo(b.id);
     });
-  final seen = <String>{};
-  return ranked.where((c) => seen.add(c.steamAppId ?? c.id)).toList();
+  final chosen = <String, ActivityCandidate>{};
+  for (final candidate in ranked) {
+    final title = candidate.steamAppId ?? candidate.id;
+    final first = chosen.putIfAbsent(title, () => candidate);
+    // Do not let a sibling process take over merely because the real game
+    // window lost focus. An exited executable is absent from this snapshot.
+    if (candidate.running &&
+        first.priority < focusedActivityPriority &&
+        previousSteamExecutables[candidate.steamAppId] == candidate.id) {
+      chosen[title] = candidate;
+    }
+  }
+  return ranked
+      .where((c) => identical(chosen[c.steamAppId ?? c.id], c))
+      .toList();
 }
+
+bool isSendActivityWindowClass(String value) =>
+    const {'deltiecord', 'net.deltie.deltiecord'}.contains(value.toLowerCase());
 
 String? steamShortcutAppId(String command) => RegExp(
   r'^\s*(?:"[^"\n]*steam"|\S*steam)\s+steam://rungameid/(\d+)(?:\s|$)',

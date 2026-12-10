@@ -74,9 +74,14 @@ class _FirstRunTourGateState extends State<FirstRunTourGate> {
           try {
             final store = UpdateNotesStore();
             final build = int.parse(deltiecordBuildNumber);
-            if (await store.shouldShow(build, existingInstall: true)) {
+            final previous = await store.lastAcknowledgedBuild();
+            if (previous == null || previous < build) {
               if (!mounted) return;
-              await showUpdateNotes(context);
+              await showUpdateNotes(
+                context,
+                previousBuild: previous,
+                currentBuild: build,
+              );
               await store.acknowledge(build);
             }
           } catch (_) {
