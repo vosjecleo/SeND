@@ -44,6 +44,13 @@ void main() {
       expect(builds(143, 146), [146, 145, 144]);
       expect(builds(null, 146), [146]);
       expect(builds(147, 146), isEmpty);
+      final text = notesSinceBuild(
+        log,
+        previousBuild: 143,
+        currentBuild: 147,
+      ).expand((note) => note.paragraphs).join(' ');
+      expect(text, isNot(contains('Latest only; Stable is unchanged.')));
+      expect(text, contains('Legacy media deletion remains unresolved.'));
     },
   );
   testWidgets('notes are scrollable and Okay acknowledges the dialog', (

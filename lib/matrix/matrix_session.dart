@@ -1482,6 +1482,12 @@ extension _MatrixSession on MatrixBackend {
       autoGainControl: content.tryGet<bool>('auto_gain_control') ?? true,
       microphoneVolume:
           (content['microphone_volume'] as num?)?.toDouble().clamp(0, 1) ?? 1,
+      microphoneGateThreshold:
+          content
+              .tryGet<num>('microphone_gate_threshold')
+              ?.clamp(0, .2)
+              .toDouble() ??
+          0,
       outputVolume:
           (content['output_volume'] as num?)?.toDouble().clamp(0, 1) ?? 1,
       callSound: content.tryGet<bool>('call_sound') ?? true,
@@ -1754,6 +1760,7 @@ extension _MatrixSession on MatrixBackend {
     'noise_suppression': preferences.noiseSuppression,
     'auto_gain_control': preferences.autoGainControl,
     'microphone_volume': preferences.microphoneVolume,
+    'microphone_gate_threshold': preferences.microphoneGateThreshold,
     'output_volume': preferences.outputVolume,
     'call_sound': preferences.callSound,
     'share_desktop_audio': preferences.shareDesktopAudio,

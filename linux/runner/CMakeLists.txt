@@ -19,6 +19,7 @@ add_executable(${BINARY_NAME}
   "main.cc"
   "my_application.cc"
   "desktop_idle.cc"
+  "voice_overlay.cc"
   "${CMAKE_CURRENT_BINARY_DIR}/ext-idle-notify-v1-client-protocol.h"
   "${CMAKE_CURRENT_BINARY_DIR}/ext-idle-notify-v1-protocol.c"
   "${FLUTTER_MANAGED_DIR}/generated_plugin_registrant.cc"

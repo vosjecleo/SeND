@@ -6,6 +6,7 @@ import 'package:livekit_client/livekit_client.dart' as lk;
 import 'package:matrix/matrix.dart' as matrix;
 import '../../models/chat_models.dart';
 import '../../services/socks_proxy.dart';
+import '../../services/rtc_audio_controls.dart';
 import '../../models/rtc_connectivity.dart';
 import 'rtc_audio_gain.dart';
 import 'rtc_log_security.dart';
@@ -84,6 +85,13 @@ class RtcSfuSession extends ChangeNotifier {
     ),
   );
   Timer? _timer;
+  Timer? _audioMeter;
+  final _microphoneGate = RtcMicrophoneGate();
+  bool _samplingAudio = false;
+  double? _micGain;
+  final _recentAudio = <String, DateTime>{};
+  Set<String> _lastMeterSpeakers = {};
+  final streamVolumes = <String, double>{};
   Future<void>? _starting, _closing;
   Completer<void>? _remoteConnectionDone;
   String? error;
@@ -100,18 +108,152 @@ class RtcSfuSession extends ChangeNotifier {
       .toList();
   double get inputLevel =>
       muted || _keyPaused ? 0 : _primary?.localParticipant?.audioLevel ?? 0;
-  String? get activeSpeakerUserId {
+  Set<String> get speakingUsers {
+    final now = DateTime.now();
+    final result = <String>{
+      for (final entry in _recentAudio.entries)
+        if (now.difference(entry.value) < const Duration(milliseconds: 400))
+          entry.key,
+    };
     for (final connection in _connections.values) {
       for (final speaker in connection.room.activeSpeakers) {
-        if (speaker.identity == _primary?.localParticipant?.identity &&
-            !muted) {
-          return matrixRoom.client.userID;
+        if (speaker.identity == _primary?.localParticipant?.identity) {
+          if (!muted && !_keyPaused && matrixRoom.client.userID != null) {
+            result.add(matrixRoom.client.userID!);
+          }
+          continue;
         }
         final member = _memberForIdentity(speaker.identity);
-        if (member != null) return member.userId;
+        if (member != null &&
+            !deafened &&
+            !locallyMuted.contains(member.userId)) {
+          result.add(member.userId);
+        }
       }
     }
-    return null;
+    return result;
+  }
+
+  bool microphoneMutedFor(String userId) {
+    if (userId == matrixRoom.client.userID) return muted;
+    final participants = _connections.values
+        .expand((c) => c.room.remoteParticipants.values)
+        .where((p) => _memberForIdentity(p.identity)?.userId == userId);
+    return participants.isNotEmpty &&
+        participants.every(
+          (p) => !p.audioTrackPublications.any(
+            (pub) => pub.source == lk.TrackSource.microphone && !pub.muted,
+          ),
+        );
+  }
+
+  Future<double?> _level(Future<List<rtc.StatsReport>> Function() stats) async {
+    try {
+      double? result;
+      for (final report in await stats().timeout(
+        const Duration(milliseconds: 400),
+      )) {
+        if (report.type != 'media-source' && report.type != 'inbound-rtp') {
+          continue;
+        }
+        final value = report.values['audioLevel'];
+        if (value is num &&
+            value.isFinite &&
+            value >= 0 &&
+            value <= 1 &&
+            (result == null || value > result)) {
+          result = value.toDouble();
+        }
+      }
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _sampleAudio() async {
+    if (_closed || _samplingAudio) return;
+    _samplingAudio = true;
+    try {
+      final mic = _microphone;
+      // The audio track exposes its RTP sender through LiveKit's track API.
+      final sender = mic?.sender;
+      final localId = matrixRoom.client.userID;
+      if (mic != null && sender != null && !muted && !_keyPaused) {
+        final level = await _level(sender.getStats);
+        if (_closed || !identical(mic, _microphone)) return;
+        final open = _microphoneGate.allows(
+          level,
+          preferences.microphoneGateThreshold,
+          DateTime.now(),
+        );
+        await _setMicGain(open ? preferences.microphoneVolume : 0);
+        if (open && localId != null && (level ?? 0) > .005) {
+          _recentAudio[localId] = DateTime.now();
+        }
+      }
+      final reads = <Future<void>>[];
+      for (final connection in _connections.values) {
+        for (final participant in <lk.Participant>[
+          ?connection.room.localParticipant,
+          ...connection.room.remoteParticipants.values,
+        ]) {
+          final local = identical(participant, _primary?.localParticipant);
+          final id = local
+              ? localId
+              : _memberForIdentity(participant.identity)?.userId;
+          if (id == null ||
+              (!local && (deafened || locallyMuted.contains(id)))) {
+            continue;
+          }
+          for (final pub in participant.audioTrackPublications) {
+            final track = pub.track;
+            if (pub.source != lk.TrackSource.screenShareAudio ||
+                pub.muted ||
+                track == null ||
+                !track.mediaStreamTrack.enabled) {
+              continue;
+            }
+            final stats = local
+                ? track.sender?.getStats
+                : track.receiver?.getStats;
+            if (stats != null) {
+              reads.add(
+                _level(stats).then((level) {
+                  if (!_closed &&
+                      track.mediaStreamTrack.enabled &&
+                      (level ?? 0) > .005) {
+                    _recentAudio[id] = DateTime.now();
+                  }
+                }),
+              );
+            }
+          }
+        }
+      }
+      await Future.wait(reads);
+      final now = DateTime.now();
+      _recentAudio.removeWhere(
+        (_, since) =>
+            now.difference(since) >= const Duration(milliseconds: 400),
+      );
+    } finally {
+      _samplingAudio = false;
+      final after = speakingUsers;
+      if (!_closed && !setEquals(_lastMeterSpeakers, after)) {
+        _lastMeterSpeakers = after;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> _setMicGain(double gain) async {
+    final mic = _microphone;
+    if (mic == null || _closed || _micGain == gain) return;
+    _micGain = gain;
+    try {
+      await rtc.Helper.setVolume(gain, mic.mediaStreamTrack);
+    } catch (_) {}
   }
 
   RtcMember? _memberForIdentity(String identity) =>
@@ -229,6 +371,10 @@ class RtcSfuSession extends ChangeNotifier {
     }
     status = VoiceConnectionStatus.connected;
     _started = true;
+    _audioMeter = Timer.periodic(
+      const Duration(milliseconds: 140),
+      (_) => unawaited(_sampleAudio()),
+    );
     _updateSubscriptions();
     await _connectRemoteTransports();
     await _sampleConnectivity();
@@ -292,11 +438,7 @@ class RtcSfuSession extends ChangeNotifier {
               : preferences.preferredCameraId,
         ),
         defaultScreenShareCaptureOptions: lk.ScreenShareCaptureOptions(
-          captureScreenAudio:
-              preferences.shareDesktopAudio &&
-              (kIsWeb ||
-                  (defaultTargetPlatform != TargetPlatform.android &&
-                      defaultTargetPlatform != TargetPlatform.iOS)),
+          captureScreenAudio: false,
           params: lk.VideoParametersPresets.h1080_169,
           maxFrameRate: 30,
         ),
@@ -313,6 +455,13 @@ class RtcSfuSession extends ChangeNotifier {
       ..on<lk.ParticipantConnectedEvent>((_) => _changed())
       ..on<lk.ParticipantDisconnectedEvent>((_) => _changed())
       ..on<lk.TrackPublishedEvent>((_) => _changed())
+      ..on<lk.LocalTrackPublishedEvent>((_) => _changed())
+      ..on<lk.TrackUnpublishedEvent>((_) => _changed())
+      ..on<lk.LocalTrackUnpublishedEvent>((_) {
+        screenSharing =
+            _primary?.localParticipant?.isScreenShareEnabled() ?? false;
+        _changed();
+      })
       ..on<lk.TrackSubscribedEvent>((_) => _changed())
       ..on<lk.TrackUnsubscribedEvent>((_) => _changed())
       ..on<lk.TrackMutedEvent>((_) => _changed())
@@ -484,11 +633,16 @@ class RtcSfuSession extends ChangeNotifier {
           );
           final track = publication.track;
           if (track is lk.RemoteAudioTrack) {
+            final level =
+                (publication.source == lk.TrackSource.screenShareAudio
+                    ? streamVolumes[member?.userId]
+                    : volumes[member?.userId]) ??
+                1;
             final silenced =
                 member == null ||
                 deafened ||
                 locallyMuted.contains(member.userId) ||
-                (volumes[member.userId] ?? 1) * preferences.outputVolume <= 0;
+                level * preferences.outputVolume <= 0;
             track.mediaStreamTrack.enabled = !silenced;
             if (preferences.preferredAudioOutputId.isNotEmpty) {
               track.setSinkId(preferences.preferredAudioOutputId);
@@ -497,9 +651,7 @@ class RtcSfuSession extends ChangeNotifier {
               setSfuAudioGain(
                 track.getCid(),
                 track.mediaStreamTrack,
-                silenced
-                    ? 0
-                    : (volumes[member.userId] ?? 1) * preferences.outputVolume,
+                silenced ? 0 : level * preferences.outputVolume,
               ),
             );
           }
@@ -523,7 +675,9 @@ class RtcSfuSession extends ChangeNotifier {
           !_closed &&
           !_keyPaused &&
           (track.source != lk.TrackSource.microphone ||
-              (!muted && preferences.microphoneVolume > 0));
+              (!muted && preferences.microphoneVolume > 0)) &&
+          (track.source != lk.TrackSource.screenShareAudio ||
+              (streamVolumes[matrixRoom.client.userID] ?? 1) > 0);
     }
   }
 
@@ -540,6 +694,7 @@ class RtcSfuSession extends ChangeNotifier {
         return;
       }
       _microphone = track;
+      _micGain = null;
       _applyLocalGate();
       await local.publishAudioTrack(track);
     }
@@ -551,14 +706,7 @@ class RtcSfuSession extends ChangeNotifier {
       }
     }
     _applyLocalGate();
-    if (_microphone != null) {
-      try {
-        await rtc.Helper.setVolume(
-          preferences.microphoneVolume,
-          _microphone!.mediaStreamTrack,
-        );
-      } catch (_) {}
-    }
+    await _setMicGain(preferences.microphoneVolume);
   }
 
   Future<void> setMuted(bool value) async {
@@ -575,10 +723,151 @@ class RtcSfuSession extends ChangeNotifier {
     if (!_closed) notifyListeners();
   }
 
-  Future<void> setScreenSharing(bool value) async {
-    await _primary?.localParticipant?.setScreenShareEnabled(value);
+  bool get sharingAudio =>
+      _primary?.localParticipant?.audioTrackPublications.any(
+        (pub) => pub.source == lk.TrackSource.screenShareAudio && !pub.muted,
+      ) ??
+      false;
+
+  int _shareQualityRevision = 0;
+  final _shareSourceSizes = <String, (num, num)>{};
+
+  Future<void> setScreenSharing(
+    bool value, {
+    bool withAudio = false,
+    ScreenShareQuality quality = const ScreenShareQuality(),
+    String? sourceId,
+  }) async {
+    _shareQualityRevision++;
+    _shareSourceSizes.clear();
+    await _primary?.localParticipant?.setScreenShareEnabled(
+      value,
+      captureScreenAudio:
+          value &&
+          withAudio &&
+          supportsScreenShareAudio(
+            web: kIsWeb,
+            platform: defaultTargetPlatform,
+          ),
+      screenShareCaptureOptions: lk.ScreenShareCaptureOptions(
+        sourceId: sourceId,
+        maxFrameRate: quality.fps.toDouble(),
+        params: lk.VideoParameters(
+          dimensions: lk.VideoDimensions(quality.width, quality.height),
+          encoding: lk.VideoEncoding(
+            maxFramerate: quality.fps,
+            maxBitrate: quality.bitrate,
+          ),
+        ),
+      ),
+    );
     screenSharing = _primary?.localParticipant?.isScreenShareEnabled() ?? false;
+    await _applyOwnStreamGain();
     _applyLocalGate();
+    if (!_closed) notifyListeners();
+    if (screenSharing) unawaited(applyScreenShareQuality(quality));
+  }
+
+  Future<bool> applyScreenShareQuality(ScreenShareQuality quality) async {
+    final revision = ++_shareQualityRevision;
+    final track = _primary?.localParticipant?.videoTrackPublications
+        .where(
+          (publication) =>
+              publication.source == lk.TrackSource.screenShareVideo,
+        )
+        .firstOrNull
+        ?.track;
+    final sender = track?.sender;
+    if (track == null || sender == null) return false;
+    if (kIsWeb) {
+      try {
+        await track.mediaStreamTrack.applyConstraints({
+          'width': {'ideal': quality.width, 'max': quality.width},
+          'height': {'ideal': quality.height, 'max': quality.height},
+          'frameRate': {'ideal': quality.fps, 'max': quality.fps},
+        });
+        _shareSourceSizes.remove(sender.senderId);
+      } catch (_) {
+        // The sender cap below can still lower the transmitted quality.
+      }
+    }
+    for (var attempt = 0; attempt < 6; attempt++) {
+      if (_closed || !screenSharing || _shareQualityRevision != revision) {
+        return false;
+      }
+      try {
+        final params = sender.parameters;
+        final encodings = params.encodings;
+        if (encodings == null || encodings.isEmpty) return false;
+        var source = _shareSourceSizes[sender.senderId];
+        if (source == null) {
+          final reports = await sender.getStats().timeout(
+            const Duration(milliseconds: 350),
+          );
+          for (final type in ['media-source', 'outbound-rtp']) {
+            for (final report in reports.where(
+              (report) => report.type == type,
+            )) {
+              final width =
+                  report.values['width'] ?? report.values['frameWidth'];
+              final height =
+                  report.values['height'] ?? report.values['frameHeight'];
+              if (width is num && height is num && width > 0 && height > 0) {
+                source = (width, height);
+                break;
+              }
+            }
+            if (source != null) break;
+          }
+        }
+        if (_closed || !screenSharing || _shareQualityRevision != revision) {
+          return false;
+        }
+        if (source != null) {
+          _shareSourceSizes[sender.senderId] = source;
+          final scales = [
+            for (final e in encodings)
+              (e.scaleResolutionDownBy ?? 1).clamp(1.0, 100.0),
+          ];
+          final smallest = scales.reduce((a, b) => a < b ? a : b);
+          final target = quality.scaleFor(source.$1, source.$2);
+          for (var i = 0; i < encodings.length; i++) {
+            encodings[i].scaleResolutionDownBy = target * scales[i] / smallest;
+            encodings[i].maxFramerate = quality.fps;
+            encodings[i].maxBitrate = quality.bitrate;
+          }
+          return await sender.setParameters(params);
+        }
+      } catch (_) {
+        // Capture statistics can be unavailable until the first frame.
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 180));
+    }
+    return false;
+  }
+
+  Future<void> _applyOwnStreamGain() async {
+    final gain = streamVolumes[matrixRoom.client.userID] ?? 1;
+    for (final pub
+        in _primary?.localParticipant?.audioTrackPublications ??
+            const <lk.LocalTrackPublication<lk.LocalAudioTrack>>[]) {
+      if (pub.source != lk.TrackSource.screenShareAudio) continue;
+      final track = pub.track?.mediaStreamTrack;
+      if (track == null) continue;
+      try {
+        await rtc.Helper.setVolume(gain, track);
+      } catch (_) {}
+    }
+  }
+
+  void setStreamVolume(String id, double value) {
+    streamVolumes[id] = value.clamp(0, 1);
+    if (id == matrixRoom.client.userID) {
+      _applyLocalGate();
+      unawaited(_applyOwnStreamGain());
+    } else {
+      _updateSubscriptions();
+    }
     if (!_closed) notifyListeners();
   }
 
@@ -586,13 +875,8 @@ class RtcSfuSession extends ChangeNotifier {
     preferences = value;
     _applyLocalGate();
     _updateSubscriptions();
-    if (_microphone != null) {
-      unawaited(
-        rtc.Helper.setVolume(
-          value.microphoneVolume,
-          _microphone!.mediaStreamTrack,
-        ).catchError((_) {}),
-      );
+    if (value.microphoneGateThreshold == 0) {
+      unawaited(_setMicGain(value.microphoneVolume));
     }
   }
 
@@ -709,6 +993,7 @@ class RtcSfuSession extends ChangeNotifier {
   Future<void> _close() async {
     _closed = true;
     _timer?.cancel();
+    _audioMeter?.cancel();
     _applyLocalGate();
     await _membership?.close();
     try {

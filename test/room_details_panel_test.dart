@@ -1,6 +1,7 @@
 import 'package:deltiecord/models/chat_models.dart';
 import 'package:deltiecord/models/user_activity.dart';
 import 'package:deltiecord/ui/navigation_polish.dart';
+import 'package:deltiecord/ui/mobile/mobile_widgets.dart';
 import 'package:deltiecord/ui/room_details_panel.dart';
 import 'package:deltiecord/ui/deltiecord_theme.dart';
 import 'package:flutter/material.dart';
@@ -83,6 +84,14 @@ void main() {
       );
       expect(find.text('Available'), findsOneWidget);
       expect(find.text('Test Game'), findsOneWidget);
+      final offlineAvatar = find.descendant(
+        of: offline,
+        matching: find.byType(MobileAvatar),
+      );
+      expect(
+        tester.getCenter(find.text('Offline member')).dy,
+        closeTo(tester.getCenter(offlineAvatar).dy, .01),
+      );
       final height = tester.getSize(online).height;
       expect(height, closeTo(tester.getSize(offline).height, .01));
       expect(height, lessThanOrEqualTo(50));
@@ -99,6 +108,20 @@ void main() {
       expect(find.text('Offline — 2'), findsOneWidget);
       expect(tester.getSize(online).height, height);
       expect(find.text('Test Game'), findsNothing);
+      expect(
+        tester.getCenter(find.text('Online member')).dy,
+        closeTo(
+          tester
+              .getCenter(
+                find.descendant(
+                  of: online,
+                  matching: find.byType(MobileAvatar),
+                ),
+              )
+              .dy,
+          .01,
+        ),
+      );
       await tester.pumpWidget(const SizedBox());
     },
   );

@@ -94,6 +94,27 @@ class _HostedIdentitySettingsState extends State<HostedIdentitySettings> {
   String? _error;
   bool _busy = false;
 
+  static String _checkedReauthToken(Map<String, Object?> result) {
+    final token = result['reauth_token'];
+    if (token is String && token.isNotEmpty) return token;
+    throw const HostedIdentityError(503, 'M_TEMPORARY_UNAVAILABLE');
+  }
+
+  static String? _passwordChallenge(HostedIdentityError error) {
+    final session = error.challenge?['session'];
+    final flows = error.challenge?['flows'];
+    return session is String &&
+            flows is List &&
+            flows.any(
+              (flow) =>
+                  flow is Map &&
+                  flow['stages'] is List &&
+                  (flow['stages'] as List).contains('m.login.password'),
+            )
+        ? session
+        : null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -119,52 +140,58 @@ class _HostedIdentitySettingsState extends State<HostedIdentitySettings> {
   }
 
   Future<String?> _reauth(String purpose) async {
+    Future<Map<String, Object?>> begin() => widget.api.call(
+      '/account/reauth',
+      body: {'purpose': purpose},
+      authenticated: true,
+    );
     try {
-      await widget.api.call(
-        '/account/reauth',
-        body: {'purpose': purpose},
-        authenticated: true,
-      );
+      return _checkedReauthToken(await begin());
     } on HostedIdentityError catch (error) {
-      final challenge = error.challenge;
-      final session = challenge?['session'];
-      final flows = challenge?['flows'];
-      if (session is! String ||
-          flows is! List ||
-          !flows.any(
-            (flow) =>
-                flow is Map &&
-                flow['stages'] is List &&
-                (flow['stages'] as List).contains('m.login.password'),
-          )) {
-        rethrow;
-      }
+      final session = _passwordChallenge(error);
+      if (session == null) rethrow;
       if (!mounted) return null;
-      final password = await showDialog<String>(
+      return showDialog<String>(
         context: context,
-        builder: (_) => const _IdentityPasswordDialog(),
-      );
-      if (password == null || !mounted) return null;
-      final result = await widget.api.call(
-        '/account/reauth',
-        authenticated: true,
-        body: {
-          'purpose': purpose,
-          'auth': {
-            'session': session,
-            'type': 'm.login.password',
-            'identifier': {'type': 'm.id.user', 'user': widget.userId},
-            'password': password,
+        barrierDismissible: false,
+        builder: (_) => _IdentityPasswordDialog(
+          initialSession: session,
+          userId: widget.userId,
+          authenticate: (session, password) async {
+            final result = await widget.api.call(
+              '/account/reauth',
+              authenticated: true,
+              body: {
+                'purpose': purpose,
+                'auth': {
+                  'session': session,
+                  'type': 'm.login.password',
+                  'identifier': {'type': 'm.id.user', 'user': widget.userId},
+                  'password': password,
+                },
+              },
+            );
+            return _checkedReauthToken(result);
           },
-        },
+          restart: () async {
+            try {
+              return (token: _checkedReauthToken(await begin()), session: null);
+            } on HostedIdentityError catch (error) {
+              final nextSession = _passwordChallenge(error);
+              if (nextSession == null) rethrow;
+              return (token: null, session: nextSession);
+            }
+          },
+        ),
       );
-      if (result['reauth_token'] case final String token) return token;
     }
-    throw const HostedIdentityError(401, 'M_REAUTH_REQUIRED');
   }
 
   Future<void> _verify({required bool replaceEmail}) async {
     if (_busy || _policy == null) return;
+    if (replaceEmail && !hostedIdentityEnabled(_policy!, 'email_recovery')) {
+      return;
+    }
     setState(() {
       _busy = true;
       _error = null;
@@ -245,23 +272,37 @@ class _HostedIdentitySettingsState extends State<HostedIdentitySettings> {
         const Text(
           'Resetting your account password does not restore your encryption keys or encrypted chat history.',
         ),
-        if (_error case final error?) Text(error),
+        if (_error case final error?)
+          Semantics(
+            liveRegion: true,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Text(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ),
         if (policy == null && _error == null)
           const Padding(
             padding: EdgeInsets.all(12),
             child: CircularProgressIndicator(),
           ),
         if (policy != null) ...[
-          if (hostedIdentityEnabled(policy, 'existing_account_verification'))
-            FilledButton(
-              onPressed: _busy || _account == null
-                  ? null
-                  : () => _verify(replaceEmail: verified),
-              child: Text(
-                verified ? 'Change recovery email' : 'Verify with Yivi',
+          if (hostedIdentityEnabled(
+            policy,
+            'existing_account_verification',
+          )) ...[
+            if (!verified || hostedIdentityEnabled(policy, 'email_recovery'))
+              FilledButton(
+                onPressed: _busy || _account == null
+                    ? null
+                    : () => _verify(replaceEmail: verified),
+                child: Text(
+                  verified ? 'Change recovery email' : 'Verify with Yivi',
+                ),
               ),
-            )
-          else
+          ] else
             const Text('Identity verification isn’t available right now.'),
           IdentitySupport(policy: policy),
         ],
@@ -271,7 +312,16 @@ class _HostedIdentitySettingsState extends State<HostedIdentitySettings> {
 }
 
 class _IdentityPasswordDialog extends StatefulWidget {
-  const _IdentityPasswordDialog();
+  const _IdentityPasswordDialog({
+    required this.initialSession,
+    required this.userId,
+    required this.authenticate,
+    required this.restart,
+  });
+  final String initialSession;
+  final String userId;
+  final Future<String> Function(String session, String password) authenticate;
+  final Future<({String? token, String? session})> Function() restart;
   @override
   State<_IdentityPasswordDialog> createState() =>
       _IdentityPasswordDialogState();
@@ -279,6 +329,40 @@ class _IdentityPasswordDialog extends StatefulWidget {
 
 class _IdentityPasswordDialogState extends State<_IdentityPasswordDialog> {
   final _password = TextEditingController();
+  late String? _session = widget.initialSession;
+  String? _error;
+  bool _checking = false;
+
+  Future<void> _submit() async {
+    if (_checking || _password.text.isEmpty) return;
+    setState(() {
+      _checking = true;
+      _error = null;
+    });
+    try {
+      if (_session == null) {
+        final fresh = await widget.restart();
+        if (!mounted) return;
+        if (fresh.token case final token?) {
+          Navigator.pop(context, token);
+          return;
+        }
+        _session = fresh.session;
+      }
+      final session = _session!;
+      // An attempted challenge may have been used even if the request times out.
+      _session = null;
+      final token = await widget.authenticate(session, _password.text);
+      if (mounted) Navigator.pop(context, token);
+    } on HostedIdentityError catch (error) {
+      _session = _HostedIdentitySettingsState._passwordChallenge(error);
+      if (!mounted) return;
+      _password.clear();
+      setState(() => _error = error.userMessage);
+    } finally {
+      if (mounted) setState(() => _checking = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -289,20 +373,43 @@ class _IdentityPasswordDialogState extends State<_IdentityPasswordDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('Verify your sign-in'),
-    content: AutofillGroup(
-      onDisposeAction: AutofillContextAction.cancel,
-      child: TextField(
-        controller: _password,
-        autofocus: true,
-        obscureText: true,
-        autofillHints: const [AutofillHints.password],
-        autocorrect: false,
-        enableSuggestions: false,
-        decoration: const InputDecoration(labelText: 'Matrix password'),
-        onSubmitted: (password) {
-          if (password.isNotEmpty) Navigator.pop(context, password);
-        },
-      ),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Continue as ${widget.userId}'),
+        const SizedBox(height: 12),
+        AutofillGroup(
+          onDisposeAction: AutofillContextAction.cancel,
+          child: TextField(
+            controller: _password,
+            autofocus: true,
+            obscureText: true,
+            autofillHints: const [AutofillHints.password],
+            autocorrect: false,
+            enableSuggestions: false,
+            readOnly: _checking,
+            decoration: const InputDecoration(labelText: 'Matrix password'),
+            onSubmitted: (_) => _submit(),
+          ),
+        ),
+        if (_error case final error?)
+          Padding(
+            padding: const EdgeInsets.only(top: 12),
+            child: Semantics(
+              liveRegion: true,
+              child: Text(
+                error,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+          ),
+        if (_checking)
+          const Padding(
+            padding: EdgeInsets.only(top: 12),
+            child: LinearProgressIndicator(),
+          ),
+      ],
     ),
     actions: [
       TextButton(
@@ -310,10 +417,8 @@ class _IdentityPasswordDialogState extends State<_IdentityPasswordDialog> {
         child: const Text('Cancel'),
       ),
       FilledButton(
-        onPressed: () {
-          if (_password.text.isNotEmpty) Navigator.pop(context, _password.text);
-        },
-        child: const Text('Continue'),
+        onPressed: _checking ? null : _submit,
+        child: Text(_checking ? 'Checking…' : 'Continue'),
       ),
     ],
   );

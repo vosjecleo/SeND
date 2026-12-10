@@ -152,10 +152,12 @@ extension _MatrixRoomMetadata on MatrixBackend {
           local: userId == _matrix.userID,
           muted: _voice?.muted ?? true,
           inputLevel: _voice?.inputLevel ?? 0,
-          activeSpeaker: userId == _voice?.activeSpeakerUserId,
+          activeSpeaker: false,
+          measuredAudio: _voice?.participantSpeaking(userId) ?? false,
         ),
         localVolume: _voice?.participantVolume(userId) ?? 1,
         locallyMuted: _voice?.participantLocallyMuted(userId) ?? false,
+        microphoneMuted: _voice?.participantMicrophoneMuted(userId) ?? false,
       );
     }
     final result = participants.values.toList(growable: false);

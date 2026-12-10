@@ -941,6 +941,17 @@ abstract class ChatBackend extends ChangeNotifier {
   Future<void> setVoiceDeafened(bool deafened);
   Future<void> setVoiceCameraEnabled(bool enabled);
   Future<void> setVoiceScreenSharing(bool enabled);
+  Future<void> startVoiceScreenSharing({
+    required bool withAudio,
+    int height = 1080,
+    int fps = 30,
+    String? sourceId,
+  }) => setVoiceScreenSharing(true);
+  ({int height, int fps}) get screenShareQuality => (height: 1080, fps: 30);
+  Future<bool> updateVoiceScreenShareQuality(int height, int fps) async =>
+      false;
+  double participantStreamVolume(String userId) => 1;
+  Future<void> setParticipantStreamVolume(String userId, double volume) async {}
   Future<void> setParticipantVolume(String userId, double volume);
   Future<void> setParticipantLocallyMuted(String userId, bool muted);
   Future<void> setComposerTyping(bool typing);

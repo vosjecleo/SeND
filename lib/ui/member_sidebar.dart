@@ -297,13 +297,20 @@ class _MemberSidebarTile extends StatelessWidget {
             ],
           ],
         ),
-        subtitle: ActivityStatus(
-          backend: backend,
-          userId: member.userId,
-          presence: member.presence,
-          status: member.statusMessage,
-          reserveLine: true,
-        ),
+        subtitle:
+            ActivityStatus.hasVisibleStatus(
+              backend,
+              member.userId,
+              member.presence,
+              member.statusMessage,
+            )
+            ? ActivityStatus(
+                backend: backend,
+                userId: member.userId,
+                presence: member.presence,
+                status: member.statusMessage,
+              )
+            : null,
         onTap: () => onSelected(member),
         onLongPress: () => showMemberManagement(context, backend, member),
       ),

@@ -8,6 +8,11 @@ final class DevicePreferencesStore {
   DevicePreferencesStore({FlutterSecureStorage? storage})
     : _storage = storage ?? const FlutterSecureStorage();
   final FlutterSecureStorage _storage;
+  // These keys were added without changing the v1 envelope. A v1 snapshot
+  // saved before the controls existed is still valid.
+  static const _addedDefaults = <String, Object?>{
+    'microphone_gate_threshold': 0.0,
+  };
   Future<void> _writes = Future<void>.value();
   String _key(String user) =>
       'send.device_preferences.v1.${sha256.convert(utf8.encode(user))}';
@@ -23,10 +28,15 @@ final class DevicePreferencesStore {
       throw const FormatException('Device settings could not be read.');
     }
     final values = decoded['values'] as Map;
-    if (!PreferenceScopes.deviceKeys.every(values.containsKey)) {
+    if (!PreferenceScopes.deviceKeys.every(
+      (key) => values.containsKey(key) || _addedDefaults.containsKey(key),
+    )) {
       throw const FormatException('Device settings are incomplete.');
     }
-    return {for (final key in PreferenceScopes.deviceKeys) key: values[key]};
+    return {
+      for (final key in PreferenceScopes.deviceKeys)
+        key: values.containsKey(key) ? values[key] : _addedDefaults[key],
+    };
   }
 
   Future<void> save(String user, Map<String, Object?> values) {

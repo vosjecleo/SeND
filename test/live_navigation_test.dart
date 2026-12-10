@@ -70,7 +70,7 @@ Future<void> mount(
 
 void main() {
   for (final mobile in [false, true]) {
-    testWidgets('voice counts change without navigation, mobile=$mobile', (
+    testWidgets('voice roster updates beneath the channel, mobile=$mobile', (
       tester,
     ) async {
       RoomSummary voice(int count) => RoomSummary(
@@ -94,16 +94,26 @@ void main() {
         ..spaceList = const [SpaceSummary(id: '!space:test', name: 'Space')]
         ..roomList = [voice(1)];
       await mount(tester, backend, mobile);
-      expect(find.text('1 connected'), findsOneWidget);
+      double iconCenter() =>
+          tester.getCenter(find.byIcon(Icons.volume_up_outlined).first).dy;
+      final initialIconCenter = iconCenter();
+      expect(find.text('User 0'), findsOneWidget);
+      expect(
+        tester.getCenter(find.text('User 0')).dy,
+        greaterThan(tester.getCenter(find.text('Live voice')).dy),
+      );
       backend.roomList = [voice(2)];
       backend.publish();
       await tester.pumpAndSettle();
-      expect(find.text('2 connected'), findsOneWidget);
-      expect(find.text('1 connected'), findsNothing);
+      expect(find.text('User 0'), findsOneWidget);
+      expect(find.text('User 1'), findsOneWidget);
+      expect(iconCenter(), closeTo(initialIconCenter, .5));
       backend.roomList = [voice(0)];
       backend.publish();
       await tester.pumpAndSettle();
-      expect(find.text('2 connected'), findsNothing);
+      expect(find.text('User 0'), findsNothing);
+      expect(find.text('User 1'), findsNothing);
+      expect(iconCenter(), closeTo(initialIconCenter, .5));
     });
     testWidgets('category updates without navigation, mobile=$mobile', (
       tester,

@@ -8,6 +8,46 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
+    'build 148 device settings can still be changed after upgrade',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final oldChoices = PreferenceScopes.captureDevice(
+        const AppPreferences(
+          preferredAudioInputId: 'desk-mic',
+          echoCancellation: false,
+          outputVolume: .65,
+          notificationsEnabled: false,
+        ),
+      )..remove('microphone_gate_threshold');
+      final previous = DevicePreferencesStore();
+      await previous.save('@upgrade:test', oldChoices);
+
+      final upgraded = DevicePreferencesStore();
+      final settings = (await upgraded.load('@upgrade:test'))!;
+      expect(settings, {...oldChoices, 'microphone_gate_threshold': 0.0});
+      await upgraded.save('@upgrade:test', {
+        ...settings,
+        'microphone_gate_threshold': .04,
+        'noise_suppression': false,
+      });
+      expect(await DevicePreferencesStore().load('@upgrade:test'), {
+        ...oldChoices,
+        'microphone_gate_threshold': .04,
+        'noise_suppression': false,
+      });
+
+      await previous.save(
+        '@corrupt:test',
+        {...oldChoices}..remove('call_sound'),
+      );
+      await expectLater(
+        upgraded.load('@corrupt:test'),
+        throwsA(isA<FormatException>()),
+      );
+    },
+  );
+
+  test(
     'legacy choices seed once, remote changes do not replace device choices',
     () {
       final legacy = <String, Object?>{

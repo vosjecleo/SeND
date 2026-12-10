@@ -3,6 +3,22 @@
 Changes are listed newest first. Each entry describes that release, including
 its known limitations at the time. For current issues, see [Known issues](KNOWN_ISSUES.md).
 
+## SeND 0.9.45 build 149 - Audio and VC update (2026-12-10)
+
+- Bring audio processing and microphone gate controls into the call settings.
+- Start screen sharing from the bottom controls and choose whether to include
+  audio before opening the source picker. Request a separate audio track on
+  Linux, Windows and supported browsers. Native mobile screen sharing remains
+  video-only.
+- Right-click a call tile to adjust voice and stream audio separately, even
+  while the video is pinned or fullscreen.
+- Show muted microphones and draw the speaking outline above the tile content.
+- Centre member names beside their avatars when there is no status to show.
+- Exclude SeND playback from Linux screen-share audio. Set screen-share
+  resolution and frame rate before sharing, and adjust the target while live.
+- List people under their voice channel. On supported Linux desktops, show
+  a click-through voice overlay with speaking and microphone-mute indicators.
+
 ## SeND 0.9.44 build 148 (2026-12-10)
 
 - Show the notes for every skipped build when updating, newest first in

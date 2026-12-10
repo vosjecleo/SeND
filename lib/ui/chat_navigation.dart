@@ -2250,64 +2250,82 @@ class _RoomListTile extends StatelessWidget {
             _showContextMenu(context, details.globalPosition),
         child: ChannelJoinIndicator(
           joined: room.joined,
-          child: ListTile(
-            dense: true,
-            visualDensity: const VisualDensity(vertical: -4),
-            minTileHeight: 30,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-            minVerticalPadding: 0,
-            minLeadingWidth: 0,
-            horizontalTitleGap: 8,
-            selected: backend.selectedRoom?.id == room.id,
-            leading: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (mayArrange) dragGrip(),
-                _RoomIcon(
-                  room: room,
-                  size: 21,
-                  autoplay: backend.selectedRoom?.id == room.id || hovered,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              ListTile(
+                dense: true,
+                visualDensity: const VisualDensity(vertical: -4),
+                minTileHeight: 30,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                minVerticalPadding: 0,
+                minLeadingWidth: 0,
+                horizontalTitleGap: 8,
+                selected: backend.selectedRoom?.id == room.id,
+                leading: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (mayArrange) dragGrip(),
+                    _RoomIcon(
+                      room: room,
+                      size: 21,
+                      autoplay: backend.selectedRoom?.id == room.id || hovered,
+                    ),
+                  ],
                 ),
-              ],
-            ),
-            title: Text(
-              room.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: hovered || backend.selectedRoom?.id == room.id
-                    ? Theme.of(context).colorScheme.onSurface
-                    : context.deltiecord.muted,
-                fontWeight:
-                    room.unreadCount > 0 ||
-                        room.markedUnread ||
-                        room.hasUnreadMessages
-                    ? FontWeight.w700
-                    : FontWeight.w400,
+                title: Text(
+                  room.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: hovered || backend.selectedRoom?.id == room.id
+                        ? Theme.of(context).colorScheme.onSurface
+                        : context.deltiecord.muted,
+                    fontWeight:
+                        room.unreadCount > 0 ||
+                            room.markedUnread ||
+                            room.hasUnreadMessages
+                        ? FontWeight.w700
+                        : FontWeight.w400,
+                  ),
+                ),
+                subtitle:
+                    !room.isVoice &&
+                        !room.usesChannelIcon &&
+                        room.isDirect &&
+                        backend.selectedSpaceId == null &&
+                        ActivityStatus.hasContent(backend, room)
+                    ? ActivityStatus(
+                        backend: backend,
+                        userId: room.directUserId,
+                        presence: room.presence,
+                        status: room.statusMessage,
+                      )
+                    : null,
+                trailing:
+                    backend.selectedSpaceId == null && room.unreadCount > 0
+                    ? Badge(label: Text('${room.unreadCount}'))
+                    : null,
+                onTap: () {
+                  backend.selectRoom(room.id);
+                  _DesktopNavigation.of(context)?.close();
+                },
               ),
-            ),
-            subtitle: room.isVoice
-                ? participantCount == 0
-                      ? null
-                      : Text('$participantCount connected')
-                : !room.usesChannelIcon &&
-                      room.isDirect &&
-                      backend.selectedSpaceId == null &&
-                      ActivityStatus.hasContent(backend, room)
-                ? ActivityStatus(
-                    backend: backend,
-                    userId: room.directUserId,
-                    presence: room.presence,
-                    status: room.statusMessage,
-                  )
-                : null,
-            trailing: backend.selectedSpaceId == null && room.unreadCount > 0
-                ? Badge(label: Text('${room.unreadCount}'))
-                : null,
-            onTap: () {
-              backend.selectRoom(room.id);
-              _DesktopNavigation.of(context)?.close();
-            },
+              if (room.isVoice && participantCount > 0)
+                Padding(
+                  padding: EdgeInsetsDirectional.only(
+                    start:
+                        37 +
+                        (mayArrange
+                            ? _ChannelCategorySection._gripColumnWidth
+                            : 0),
+                    end: 8,
+                  ),
+                  child: VoiceChannelRoster(
+                    participants: room.voiceParticipants,
+                  ),
+                ),
+            ],
           ),
         ),
       ),

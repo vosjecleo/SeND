@@ -1,4 +1,5 @@
 import 'package:deltiecord/services/rtc_audio_controls.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:webrtc_interface/webrtc_interface.dart';
 
@@ -11,6 +12,53 @@ class _Track extends Fake implements MediaStreamTrack {
 }
 
 void main() {
+  test(
+    'stream quality bounds respect source orientation and never upscale',
+    () {
+      const quality = ScreenShareQuality(height: 720, fps: 60);
+      expect(quality.width, 1280);
+      expect(quality.scaleFor(1920, 1080), 1.5);
+      expect(quality.scaleFor(1080, 1920), 1.5);
+      expect(quality.scaleFor(640, 480), 1);
+      expect(
+        const ScreenShareQuality(height: 1, fps: 200).validated.height,
+        1080,
+      );
+      expect(const ScreenShareQuality(height: 1, fps: 200).validated.fps, 30);
+    },
+  );
+  test(
+    'system audio is offered only on desktop capture backends and the web',
+    () {
+      for (final (platform, expected) in [
+        (TargetPlatform.linux, true),
+        (TargetPlatform.windows, true),
+        (TargetPlatform.android, false),
+        (TargetPlatform.iOS, false),
+      ]) {
+        expect(
+          supportsScreenShareAudio(web: false, platform: platform),
+          expected,
+        );
+      }
+      expect(
+        supportsScreenShareAudio(web: true, platform: TargetPlatform.linux),
+        isTrue,
+      );
+    },
+  );
+  test('mic gate holds during pauses and works again on new speech', () {
+    final gate = RtcMicrophoneGate();
+    final start = DateTime.utc(2026);
+    DateTime at(int ms) => start.add(Duration(milliseconds: ms));
+    expect(gate.allows(.01, .04, at(0)), isFalse);
+    expect(gate.allows(.08, .04, at(10)), isTrue);
+    expect(gate.allows(.01, .04, at(200)), isTrue);
+    expect(gate.allows(.01, .04, at(370)), isFalse);
+    expect(gate.allows(.08, .04, at(450)), isTrue);
+    expect(gate.allows(null, .04, at(500)), isTrue);
+    expect(gate.allows(.01, 0, at(550)), isTrue);
+  });
   test(
     'microphone mute disables audio but never video; unmute restores it',
     () {

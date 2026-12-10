@@ -256,12 +256,10 @@ class ActivityStatus extends StatelessWidget {
     required this.presence,
     this.status,
     this.fallback = '',
-    this.reserveLine = false,
     super.key,
   });
   final ChatBackend backend;
   final String? userId, status;
-  final bool reserveLine;
   final String fallback;
   final UserPresence presence;
   @override
@@ -276,7 +274,7 @@ class ActivityStatus extends StatelessWidget {
         (custom.text.isNotEmpty || custom.emoji != null
             ? custom.text
             : fallback);
-    if (text.isEmpty && custom.emoji == null && !reserveLine) {
+    if (text.isEmpty && custom.emoji == null) {
       return const SizedBox.shrink();
     }
     final color = context.deltiecord.muted;
@@ -304,6 +302,19 @@ class ActivityStatus extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  static bool hasVisibleStatus(
+    ChatBackend backend,
+    String userId,
+    UserPresence presence,
+    String? status,
+  ) {
+    if (presence == UserPresence.offline) return false;
+    final custom = splitProfileStatus(status);
+    return custom.text.isNotEmpty ||
+        custom.emoji != null ||
+        (backend.activityFor(userId)?.name.isNotEmpty ?? false);
   }
 }
 

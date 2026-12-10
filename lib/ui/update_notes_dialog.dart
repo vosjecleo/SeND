@@ -35,8 +35,12 @@ List<BuildNotes> notesSinceBuild(
         final marker = node.tag == 'ul' ? '•' : '${index++}.';
         release.paragraphs.add('$marker ${item.textContent}');
       }
-    } else if (node.textContent.trim().isNotEmpty) {
-      release.paragraphs.add(node.textContent.trim());
+    } else {
+      final paragraph = node.textContent.trim().replaceFirst(
+        RegExp(r'^Latest only[.;]\s+Stable (?:is|remains) unchanged[.;]\s*'),
+        '',
+      );
+      if (paragraph.isNotEmpty) release.paragraphs.add(paragraph);
     }
   }
   releases.sort((a, b) => b.build.compareTo(a.build));

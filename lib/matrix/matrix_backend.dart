@@ -2365,6 +2365,38 @@ class MatrixBackend extends ChatBackend {
       _voice?.setScreenSharing(enabled) ?? Future.value();
 
   @override
+  Future<void> startVoiceScreenSharing({
+    required bool withAudio,
+    int height = 1080,
+    int fps = 30,
+    String? sourceId,
+  }) =>
+      _voice?.setScreenSharing(
+        true,
+        withAudio: withAudio,
+        height: height,
+        fps: fps,
+        sourceId: sourceId,
+      ) ??
+      Future.value();
+
+  @override
+  ({int height, int fps}) get screenShareQuality =>
+      _voice?.screenShareQuality ?? (height: 1080, fps: 30);
+
+  @override
+  Future<bool> updateVoiceScreenShareQuality(int height, int fps) =>
+      _voice?.updateScreenShareQuality(height, fps) ?? Future.value(false);
+
+  @override
+  double participantStreamVolume(String userId) =>
+      _voice?.participantStreamVolume(userId) ?? 1;
+
+  @override
+  Future<void> setParticipantStreamVolume(String userId, double volume) async =>
+      _voice?.setParticipantStreamVolume(userId, volume);
+
+  @override
   Future<void> setParticipantVolume(String userId, double volume) =>
       _setParticipantVolumeAndRemember(userId, volume);
 

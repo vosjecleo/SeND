@@ -10,6 +10,7 @@ import '../../services/avatar_color.dart';
 import 'mobile_widgets.dart';
 import '../member_management.dart';
 import '../voice_control_island.dart';
+import '../deltiecord_theme.dart';
 
 Color _voiceAvatarBorder(BuildContext context) {
   final background = Theme.of(context).scaffoldBackgroundColor;
@@ -301,21 +302,9 @@ class _MobileVoiceViewState extends State<MobileVoiceView> {
                 ],
               ),
             ),
-            SwitchListTile(
+            VoiceAudioProcessingControls(
+              backend: widget.backend,
               contentPadding: EdgeInsets.zero,
-              title: const Text('Noise suppression'),
-              value: widget.backend.preferences.noiseSuppression,
-              onChanged: (value) => widget.backend.updatePreferences(
-                widget.backend.preferences.copyWith(noiseSuppression: value),
-              ),
-            ),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('Echo cancellation'),
-              value: widget.backend.preferences.echoCancellation,
-              onChanged: (value) => widget.backend.updatePreferences(
-                widget.backend.preferences.copyWith(echoCancellation: value),
-              ),
             ),
             if (widget.backend.audioInputs.isEmpty &&
                 widget.backend.cameras.isEmpty)
@@ -367,14 +356,9 @@ class _VoiceParticipantTile extends StatelessWidget {
             duration: const Duration(milliseconds: 120),
             clipBehavior: Clip.antiAlias,
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: isSpeaking
-                    ? const Color(0xff23c483)
-                    : Theme.of(context).dividerColor,
-                width: isSpeaking ? 3 : 1,
-              ),
+              borderRadius: DeltiecordCorners.borderRadius,
             ),
+            foregroundDecoration: voiceTileOutline(context, isSpeaking),
             child: Stack(
               fit: StackFit.expand,
               children: [
@@ -420,6 +404,9 @@ class _VoiceParticipantTile extends StatelessWidget {
                       ),
                       if (isSpeaking)
                         const Icon(Icons.graphic_eq, color: Color(0xff23c483)),
+                      if (participant?.microphoneMuted == true ||
+                          (userId == backend.userId && backend.voiceMuted))
+                        const VoiceMicMutedIcon(),
                     ],
                   ),
                 ),
@@ -443,6 +430,7 @@ class _VoiceParticipantTile extends StatelessWidget {
 
   Future<void> _participantControls(BuildContext context) async {
     var volume = participant?.localVolume ?? 1;
+    var streamVolume = backend.participantStreamVolume(userId);
     var muted = participant?.locallyMuted ?? false;
     await showModalBottomSheet<void>(
       context: context,
@@ -486,6 +474,14 @@ class _VoiceParticipantTile extends StatelessWidget {
                     ),
                   ],
                 ),
+                Text('Stream audio volume · ${(streamVolume * 100).round()}%'),
+                Slider(
+                  value: streamVolume,
+                  onChanged: (value) {
+                    setSheetState(() => streamVolume = value);
+                    backend.setParticipantStreamVolume(userId, value);
+                  },
+                ),
               ],
             ),
           ),
@@ -510,6 +506,11 @@ class _VoiceParticipantTile extends StatelessWidget {
             top: 12,
             child: SafeArea(
               child: IconButton.filled(
+                tooltip: 'Exit fullscreen',
+                style: IconButton.styleFrom(
+                  foregroundColor: Colors.white,
+                  backgroundColor: const Color(0xcc111216),
+                ),
                 onPressed: () => Navigator.pop(context),
                 icon: const Icon(Icons.close),
               ),

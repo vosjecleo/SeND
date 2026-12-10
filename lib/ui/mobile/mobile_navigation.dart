@@ -19,6 +19,7 @@ import '../archive_navigation.dart';
 import '../chat_activity_stamp.dart';
 import '../channel_category_menu.dart';
 import '../member_management.dart';
+import '../voice_control_island.dart' show VoiceChannelRoster;
 import '../chat_shell.dart' show showChannelActions, showCreateChannelCategory;
 import 'mobile_widgets.dart';
 import 'mobile_channel_manager.dart';
@@ -1180,51 +1181,54 @@ class _SpaceRoomTile extends StatelessWidget {
     selected: backend.selectedRoom?.id == room.id,
     child: ChannelJoinIndicator(
       joined: room.joined,
-      child: ListTile(
-        selected: backend.selectedRoom?.id == room.id,
-        selectedColor: Theme.of(context).colorScheme.onSurface,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        minLeadingWidth: 20,
-        horizontalTitleGap: 8,
-        dense: true,
-        visualDensity: const VisualDensity(vertical: -4),
-        minTileHeight: 32,
-        minVerticalPadding: 0,
-        leading: Icon(
-          room.isVoice
-              ? Icons.volume_up_outlined
-              : room.presentation == RoomPresentation.forum
-              ? Icons.forum_outlined
-              : Icons.tag,
-          size: 20,
-        ),
-        title: Text(
-          room.name,
-          style: TextStyle(
-            fontWeight:
-                room.unreadCount > 0 ||
-                    room.markedUnread ||
-                    room.hasUnreadMessages
-                ? FontWeight.w700
-                : FontWeight.w400,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          ListTile(
+            selected: backend.selectedRoom?.id == room.id,
+            selectedColor: Theme.of(context).colorScheme.onSurface,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            minLeadingWidth: 20,
+            horizontalTitleGap: 8,
+            dense: true,
+            visualDensity: const VisualDensity(vertical: -4),
+            minTileHeight: 32,
+            minVerticalPadding: 0,
+            leading: Icon(
+              room.isVoice
+                  ? Icons.volume_up_outlined
+                  : room.presentation == RoomPresentation.forum
+                  ? Icons.forum_outlined
+                  : Icons.tag,
+              size: 20,
+            ),
+            title: Text(
+              room.name,
+              style: TextStyle(
+                fontWeight:
+                    room.unreadCount > 0 ||
+                        room.markedUnread ||
+                        room.hasUnreadMessages
+                    ? FontWeight.w700
+                    : FontWeight.w400,
+              ),
+            ),
+            trailing: room.unreadCount == 0
+                ? null
+                : Badge(label: Text('${room.unreadCount}')),
+            onTap: onTap,
+            onLongPress: () {
+              final box = context.findRenderObject() as RenderBox?;
+              final position = box?.localToGlobal(Offset.zero) ?? Offset.zero;
+              showChannelActions(context, backend, room, position);
+            },
           ),
-        ),
-        subtitle: room.isVoice && room.voiceParticipants.isNotEmpty
-            ? Text(
-                room.voiceParticipants.isEmpty
-                    ? 'Nobody connected'
-                    : '${room.voiceParticipants.length} connected',
-              )
-            : null,
-        trailing: room.unreadCount == 0
-            ? null
-            : Badge(label: Text('${room.unreadCount}')),
-        onTap: onTap,
-        onLongPress: () {
-          final box = context.findRenderObject() as RenderBox?;
-          final position = box?.localToGlobal(Offset.zero) ?? Offset.zero;
-          showChannelActions(context, backend, room, position);
-        },
+          if (room.isVoice && room.voiceParticipants.isNotEmpty)
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 40, end: 12),
+              child: VoiceChannelRoster(participants: room.voiceParticipants),
+            ),
+        ],
       ),
     ),
   );

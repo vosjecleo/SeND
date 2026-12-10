@@ -2,15 +2,128 @@ import 'package:deltiecord/ui/plain_message_editor.dart';
 
 import 'package:deltiecord/app.dart';
 import 'package:deltiecord/models/chat_models.dart';
+import 'package:deltiecord/ui/deltiecord_theme.dart';
 import 'package:deltiecord/ui/voice_control_island.dart';
+import 'package:deltiecord/ui/voice_room_view.dart';
 import 'package:deltiecord/ui/mobile/mobile_voice_view.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_backend.dart';
 import 'support/widget_helpers.dart';
 
 void main() {
+  for (final mobile in [false, true]) {
+    testWidgets(
+      'call audio controls update in the open panel, mobile=$mobile',
+      (tester) async {
+        final backend = _AudioSettingsBackend();
+        const room = RoomSummary(
+          id: '!voice:example.org',
+          name: 'Lounge',
+          lastMessage: '',
+          unreadCount: 0,
+          usesChannelIcon: true,
+          presentation: RoomPresentation.voice,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(
+              extensions: [
+                DeltiecordPalette.forMode(DeltiecordThemeMode.regular),
+              ],
+            ),
+            home: mobile
+                ? MobileVoiceView(
+                    backend: backend,
+                    room: room,
+                    onOpenNavigation: () {},
+                    onOpenDetails: () {},
+                  )
+                : Scaffold(
+                    body: VoiceRoomView(backend: backend, room: room),
+                  ),
+          ),
+        );
+        await tester.tap(
+          mobile
+              ? find.byIcon(Icons.more_horiz).first
+              : find.byTooltip('Voice options'),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.text(
+            mobile ? 'Audio and camera devices' : 'Audio & video settings',
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final setting = find.text('Background noise suppression');
+        await tester.ensureVisible(setting);
+        bool enabled() => tester
+            .widget<SwitchListTile>(
+              find.ancestor(of: setting, matching: find.byType(SwitchListTile)),
+            )
+            .value;
+        final initial = enabled();
+        backend.rejectChanges = true;
+        await tester.tap(setting);
+        await tester.pumpAndSettle();
+        expect(enabled(), initial);
+        expect(
+          find.text('Could not save your audio settings. Try again.'),
+          findsOneWidget,
+        );
+
+        backend.rejectChanges = false;
+        await tester.tap(setting);
+        await tester.pumpAndSettle();
+        expect(backend.preferences.noiseSuppression, !initial);
+        expect(enabled(), !initial);
+      },
+    );
+  }
+
+  testWidgets('Windows sharing enumerates and uses the selected source', (
+    tester,
+  ) async {
+    final messenger = tester.binding.defaultBinaryMessenger;
+    const channel = MethodChannel('FlutterWebRTC.Method');
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'getDesktopSources') return null;
+      expect(call.arguments['types'], ['screen', 'window']);
+      return {
+        'sources': [
+          {
+            'id': '997',
+            'name': 'Second monitor',
+            'type': 'screen',
+            'thumbnailSize': {'width': 0, 'height': 0},
+          },
+        ],
+      };
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final backend = _ScreenShareBackend()
+      ..currentVoiceStatus = VoiceConnectionStatus.connected;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: VoiceShareButton(backend: backend)),
+      ),
+    );
+    await tester.tap(find.byTooltip('Share screen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose what to share'));
+    await tester.pumpAndSettle();
+    expect(backend.started, 0);
+    await tester.tap(find.text('Second monitor'));
+    await tester.pumpAndSettle();
+    expect(backend.started, 1);
+    expect(backend.sourceId, '997');
+  }, variant: const TargetPlatformVariant({TargetPlatform.windows}));
+
   testWidgets(
     'mobile voice join failures remain visible after the call clears',
     (tester) async {
@@ -82,9 +195,23 @@ void main() {
     );
     await tester.tap(find.text('Share'));
     await tester.pumpAndSettle();
+    expect(backend.started, 0);
+    await tester.tap(find.text('1080p'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('720p').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('30 fps'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('60 fps').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Include desktop audio'));
+    await tester.tap(find.text('Choose what to share'));
+    await tester.pumpAndSettle();
     expect(backend.started, 1);
+    expect(backend.withAudio, isTrue);
+    expect(backend.quality, (720, 60));
     expect(find.byType(AlertDialog), findsNothing);
-  });
+  }, variant: const TargetPlatformVariant({TargetPlatform.linux}));
   testWidgets('screen sharing waits for the call server connection', (
     tester,
   ) async {
@@ -103,6 +230,45 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Connect to the call first'), findsOneWidget);
   });
+
+  testWidgets(
+    'right click on your tile opens separate mic and stream sliders',
+    (tester) async {
+      final backend = FakeBackend();
+      addTearDown(backend.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: VoiceParticipantMenuTarget(
+                backend: backend,
+                participant: VoiceParticipantSummary(
+                  userId: backend.userId!,
+                  displayName: 'You',
+                ),
+                child: const SizedBox(
+                  width: 120,
+                  height: 75,
+                  child: Text('My tile'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      final pointer = await tester.startGesture(
+        tester.getCenter(find.text('My tile')),
+        kind: PointerDeviceKind.mouse,
+        buttons: kSecondaryMouseButton,
+      );
+      await pointer.up();
+      await tester.pumpAndSettle();
+      expect(find.text('Your audio'), findsOneWidget);
+      expect(find.textContaining('Microphone volume'), findsOneWidget);
+      expect(find.textContaining('Stream audio volume'), findsOneWidget);
+      expect(find.byType(Slider), findsNWidgets(2));
+    },
+  );
 
   testWidgets('opens voice rooms without exposing a message composer', (
     tester,
@@ -161,6 +327,7 @@ void main() {
 
     expect(find.text('Mute'), findsNothing);
     expect(find.byTooltip('Disconnect'), findsOneWidget);
+    expect(find.byTooltip('Share screen'), findsOneWidget);
     expect(find.byTooltip('Voice options'), findsOneWidget);
     await tester.tap(find.byTooltip('Voice options'));
     await tester.pumpAndSettle();
@@ -168,7 +335,7 @@ void main() {
     expect(find.text('Deafen'), findsOneWidget);
     expect(find.text('Camera on'), findsOneWidget);
     expect(find.text('Share screen'), findsOneWidget);
-    expect(find.text('Share desktop audio'), findsOneWidget);
+    expect(find.text('Share desktop audio'), findsNothing);
     await tester.tap(find.text('Deafen'));
     await tester.pump();
     expect(backend.deafened, isTrue);
@@ -238,6 +405,16 @@ void main() {
   });
 }
 
+class _AudioSettingsBackend extends FakeBackend {
+  bool rejectChanges = false;
+
+  @override
+  Future<void> updatePreferences(AppPreferences preferences) async {
+    if (rejectChanges) throw Exception('Synthetic write failure');
+    await super.updatePreferences(preferences);
+  }
+}
+
 class _FailedJoinBackend extends FakeBackend {
   @override
   String? get voiceError => currentVoiceStatus == VoiceConnectionStatus.error
@@ -252,6 +429,22 @@ class _FailedJoinBackend extends FakeBackend {
 
 class _ScreenShareBackend extends FakeBackend {
   int started = 0;
+  bool? withAudio;
+  String? sourceId;
+  (int, int)? quality;
+  @override
+  Future<void> startVoiceScreenSharing({
+    required bool withAudio,
+    int height = 1080,
+    int fps = 30,
+    String? sourceId,
+  }) async {
+    this.withAudio = withAudio;
+    this.sourceId = sourceId;
+    quality = (height, fps);
+    started++;
+  }
+
   @override
   Future<void> setVoiceScreenSharing(bool enabled) async {
     if (enabled) started++;

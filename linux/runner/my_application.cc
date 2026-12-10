@@ -1,4 +1,5 @@
 #include "my_application.h"
+#include "voice_overlay.h"
 #include "desktop_idle.h"
 
 #include <flutter_linux/flutter_linux.h>
@@ -92,6 +93,15 @@ static gboolean window_state_cb(GtkWidget*, GdkEventWindowState* event,
 static void window_method_cb(FlMethodChannel* channel, FlMethodCall* call,
                              gpointer user_data) {
   MyApplication* self = MY_APPLICATION(user_data);
+  if (strcmp(fl_method_call_get_name(call), "setVoiceOverlay") == 0) {
+    const bool success =
+        send_voice_overlay(self->window, fl_method_call_get_args(call));
+    g_autoptr(FlValue) result = fl_value_new_bool(success);
+    g_autoptr(FlMethodResponse) response =
+        FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+    fl_method_call_respond(call, response, nullptr);
+    return;
+  }
   if (strcmp(fl_method_call_get_name(call), "setTitle") == 0) {
     FlValue* value = fl_method_call_get_args(call);
     if (value == nullptr || fl_value_get_type(value) != FL_VALUE_TYPE_STRING) {

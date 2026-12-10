@@ -216,6 +216,12 @@ def exercise():
     assert request(API + '/account/verification', headers=auth)['verification'] == 'invitation'
     purpose = {'purpose': 'verify_existing'}
     challenge = request(API + '/account/reauth', purpose, auth, 401)
+    rejected = request(API + '/account/reauth',
+                       purpose | {'auth': login | {'session': challenge['session'],
+                                                   'password': 'synthetic wrong password'}},
+                       auth, 401)
+    assert rejected['errcode'] == 'M_REAUTH_REQUIRED'
+    assert rejected['session'] == challenge['session']
     fresh = request(API + '/account/reauth', purpose | {'auth': login | {'session': challenge['session']}},
                     auth, 201)
     started = request(API + '/verification/sessions', purpose,

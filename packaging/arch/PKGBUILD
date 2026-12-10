@@ -1,6 +1,6 @@
 pkgname=deltiecord
-pkgver=0.9.44
-pkgrel=148
+pkgver=0.9.45
+pkgrel=149
 pkgdesc='Compact Matrix desktop client'
 arch=('x86_64')
 url='https://deltie.net/SeND'
@@ -8,7 +8,8 @@ license=('AGPL-3.0-or-later')
 options=('!debug' '!lto')
 depends=('gtk3' 'wayland' 'libxss' 'libsecret' 'libpulse' 'alsa-lib' 'libv4l' 'mpv' 'ffmpeg' 'pipewire' 'xdg-desktop-portal')
 makedepends=('flutter' 'cmake' 'clang' 'ninja' 'python')
-optdepends=('polkit: desktop authentication for in-app package updates')
+optdepends=('polkit: desktop authentication for in-app package updates'
+            'gtk-layer-shell: voice overlay on supported Wayland desktops')
 source=()
 sha256sums=()
 

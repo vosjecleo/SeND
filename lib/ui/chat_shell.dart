@@ -897,6 +897,7 @@ class _ChatShellState extends State<ChatShell> {
   @override
   void dispose() {
     _removeBrowserPaste?.call();
+    hideLinuxVoiceOverlay(widget.backend);
     widget.backend.setConversationVisible(false);
     _storeCurrentDraft();
     widget.backend.removeListener(_handleBackendRoomChange);

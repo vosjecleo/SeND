@@ -49,11 +49,14 @@ class _VoiceRoomViewState extends State<VoiceRoomView> {
   Future<void> _showDeviceSettings() => showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
-      title: const Text('Voice devices'),
+      title: const Text('Audio & video'),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
-          child: _DeviceSelectors(backend: widget.backend),
+          child: ListenableBuilder(
+            listenable: widget.backend,
+            builder: (_, _) => _DeviceSelectors(backend: widget.backend),
+          ),
         ),
       ),
       actions: [
@@ -72,7 +75,7 @@ class _VoiceRoomViewState extends State<VoiceRoomView> {
         barrierColor: Colors.black,
         builder: (context) => Dialog.fullscreen(
           backgroundColor: Colors.black,
-          child: _FullscreenRtcView(stream: stream),
+          child: _FullscreenRtcView(backend: widget.backend, stream: stream),
         ),
       );
 
@@ -135,11 +138,25 @@ class _VoiceRoomViewState extends State<VoiceRoomView> {
                 const Icon(Icons.screen_share, size: 17),
                 const SizedBox(width: 8),
                 const Expanded(child: Text('You are sharing your screen')),
+                IconButton(
+                  tooltip: 'Stream quality',
+                  onPressed: () => showLiveScreenShareQuality(context, backend),
+                  icon: const Icon(Icons.tune),
+                  color: Colors.white,
+                ),
                 TextButton(
                   onPressed: () => backend.setVoiceScreenSharing(false),
                   child: const Text('Stop sharing'),
                 ),
               ],
+            ),
+          ),
+        if (backend.voiceError case final error? when connectedHere)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            child: Text(
+              error,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
           ),
         Expanded(
@@ -266,14 +283,10 @@ class _VoiceHeader extends StatelessWidget {
                 backend.setVoiceCameraEnabled(!backend.voiceCameraEnabled);
               case _VoiceMenuAction.share:
                 toggleVoiceScreenSharing(context, backend);
-              case _VoiceMenuAction.desktopAudio:
-                backend.updatePreferences(
-                  backend.preferences.copyWith(
-                    shareDesktopAudio: !backend.preferences.shareDesktopAudio,
-                  ),
-                );
               case _VoiceMenuAction.preview:
                 onToggleOwnPreview();
+              case _VoiceMenuAction.overlay:
+                toggleLinuxVoiceOverlay(context, backend);
               case _VoiceMenuAction.disconnect:
                 backend.leaveVoiceRoom();
             }
@@ -284,7 +297,7 @@ class _VoiceHeader extends StatelessWidget {
               child: ListTile(
                 dense: true,
                 leading: Icon(Icons.tune),
-                title: Text('Audio & video devices'),
+                title: Text('Audio & video settings'),
               ),
             ),
             PopupMenuItem(
@@ -336,15 +349,17 @@ class _VoiceHeader extends StatelessWidget {
               ),
             ),
             CheckedPopupMenuItem(
-              value: _VoiceMenuAction.desktopAudio,
-              checked: backend.preferences.shareDesktopAudio,
-              child: const Text('Share desktop audio'),
-            ),
-            CheckedPopupMenuItem(
               value: _VoiceMenuAction.preview,
               checked: showOwnPreview,
               child: const Text('Show own preview'),
             ),
+            if (supportsLinuxVoiceOverlay &&
+                backend.activeVoiceRoomId == room.id)
+              CheckedPopupMenuItem(
+                value: _VoiceMenuAction.overlay,
+                checked: linuxVoiceOverlayEnabled(backend),
+                child: const Text('Voice overlay'),
+              ),
             if (backend.activeVoiceRoomId == room.id)
               PopupMenuItem(
                 value: _VoiceMenuAction.disconnect,
@@ -375,8 +390,8 @@ enum _VoiceMenuAction {
   deafen,
   camera,
   share,
-  desktopAudio,
   preview,
+  overlay,
   disconnect,
 }
 
@@ -405,7 +420,8 @@ class _VoiceLobby extends StatelessWidget {
           participants: room.voiceParticipants,
           profileFor: profileFor,
         ),
-      if (backend.voiceError case final error?)
+      if (backend.voiceError case final error?
+          when backend.activeVoiceRoomId != room.id)
         Positioned(
           left: 16,
           right: 16,
@@ -513,6 +529,8 @@ class _ParticipantCard extends StatelessWidget {
           participant.speaking ||
           (own && !backend.voiceMuted && backend.voiceInputLevel > 0.035);
       return _VoiceTileSurface(
+        backend: backend,
+        participant: participant,
         profile: details,
         avatar: avatar,
         speaking: isSpeaking,
@@ -571,58 +589,12 @@ class _ParticipantCard extends StatelessWidget {
                     ),
                   if (participant.locallyMuted)
                     const Icon(Icons.volume_off, size: 18),
+                  if (participant.microphoneMuted ||
+                      (own && backend.voiceMuted))
+                    const VoiceMicMutedIcon(),
                 ],
               ),
             ),
-            if (!own)
-              Positioned(
-                right: 5,
-                top: 5,
-                child: PopupMenuButton<_ParticipantAction>(
-                  tooltip: 'Participant audio',
-                  icon: const Icon(Icons.more_horiz),
-                  onSelected: (action) {
-                    if (action == _ParticipantAction.toggleMute) {
-                      backend.setParticipantLocallyMuted(
-                        participant.userId,
-                        !participant.locallyMuted,
-                      );
-                    }
-                  },
-                  itemBuilder: (context) => [
-                    PopupMenuItem(
-                      value: _ParticipantAction.toggleMute,
-                      child: Text(
-                        participant.locallyMuted
-                            ? 'Unmute locally'
-                            : 'Mute locally',
-                      ),
-                    ),
-                    PopupMenuItem(
-                      enabled: false,
-                      child: SizedBox(
-                        width: 210,
-                        child: Row(
-                          children: [
-                            const Icon(Icons.volume_down, size: 18),
-                            Expanded(
-                              child: Slider(
-                                value: participant.localVolume,
-                                onChanged: participant.locallyMuted
-                                    ? null
-                                    : (value) => backend.setParticipantVolume(
-                                        participant.userId,
-                                        value,
-                                      ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
           ],
         ),
       );
@@ -632,6 +604,8 @@ class _ParticipantCard extends StatelessWidget {
 
 class _VoiceTileSurface extends StatelessWidget {
   const _VoiceTileSurface({
+    required this.backend,
+    required this.participant,
     required this.profile,
     required this.avatar,
     required this.speaking,
@@ -640,6 +614,8 @@ class _VoiceTileSurface extends StatelessWidget {
   });
 
   final UserProfileSummary? profile;
+  final ChatBackend backend;
+  final VoiceParticipantSummary participant;
   final Uint8List? avatar;
   final bool speaking;
   final Widget child;
@@ -650,33 +626,30 @@ class _VoiceTileSurface extends StatelessWidget {
     future: profile?.voiceColor != null
         ? Future.value(Color(profile!.voiceColor!))
         : representativeAvatarColor(avatar, fallback: context.deltiecord.panel),
-    builder: (context, snapshot) => Container(
-      margin: margin,
-      decoration: BoxDecoration(
-        borderRadius: DeltiecordCorners.borderRadius,
-        border: Border.all(
-          color: speaking
-              ? const Color(0xff76d49b)
-              : context.deltiecord.divider,
-          width: speaking ? 3 : 1,
+    builder: (context, snapshot) => VoiceParticipantMenuTarget(
+      backend: backend,
+      participant: participant,
+      child: Container(
+        margin: margin,
+        decoration: BoxDecoration(
+          borderRadius: DeltiecordCorners.borderRadius,
+          image: profile?.voiceBackgroundBytes == null
+              ? null
+              : DecorationImage(
+                  image: MemoryImage(profile!.voiceBackgroundBytes!),
+                  fit: BoxFit.cover,
+                ),
+          color: profile?.voiceBackgroundBytes == null
+              ? snapshot.data ?? context.deltiecord.panel
+              : null,
         ),
-        image: profile?.voiceBackgroundBytes == null
-            ? null
-            : DecorationImage(
-                image: MemoryImage(profile!.voiceBackgroundBytes!),
-                fit: BoxFit.cover,
-              ),
-        color: profile?.voiceBackgroundBytes == null
-            ? snapshot.data ?? context.deltiecord.panel
-            : null,
+        foregroundDecoration: voiceTileOutline(context, speaking),
+        clipBehavior: Clip.antiAlias,
+        child: child,
       ),
-      clipBehavior: Clip.antiAlias,
-      child: child,
     ),
   );
 }
-
-enum _ParticipantAction { toggleMute }
 
 class _DeviceSelectors extends StatelessWidget {
   const _DeviceSelectors({required this.backend});
@@ -726,6 +699,8 @@ class _DeviceSelectors extends StatelessWidget {
               backend.selectCamera(id?.isEmpty == true ? null : id),
         ),
       ],
+      const SizedBox(height: 8),
+      VoiceAudioProcessingControls(backend: backend),
       const SizedBox(height: 8),
       Row(
         children: [
@@ -812,6 +787,8 @@ class _VideoStage extends StatelessWidget {
         children: [
           Expanded(
             child: _RtcVideoTile(
+              backend: backend,
+              participant: _participantFor(pinned),
               stream: pinned,
               speaking: _speaking(pinned.userId),
               pinned: true,
@@ -828,6 +805,8 @@ class _VideoStage extends StatelessWidget {
                   SizedBox(
                     width: 190,
                     child: _RtcVideoTile(
+                      backend: backend,
+                      participant: _participantFor(stream),
                       stream: stream,
                       speaking: _speaking(stream.userId),
                       pinned: false,
@@ -863,6 +842,8 @@ class _VideoStage extends StatelessWidget {
           }
           final stream = streams[index];
           return _RtcVideoTile(
+            backend: backend,
+            participant: _participantFor(stream),
             stream: stream,
             speaking: _speaking(stream.userId),
             pinned: false,
@@ -903,6 +884,8 @@ class _VideoStage extends StatelessWidget {
             }
             final stream = streams[index];
             return _RtcVideoTile(
+              backend: backend,
+              participant: _participantFor(stream),
               stream: stream,
               speaking: _speaking(stream.userId),
               pinned: false,
@@ -918,6 +901,13 @@ class _VideoStage extends StatelessWidget {
   bool _speaking(String userId) => participants.any(
     (participant) => participant.userId == userId && participant.speaking,
   );
+
+  VoiceParticipantSummary _participantFor(RtcMediaStreamSummary stream) =>
+      participants.where((p) => p.userId == stream.userId).firstOrNull ??
+      VoiceParticipantSummary(
+        userId: stream.userId,
+        displayName: stream.displayName,
+      );
 }
 
 class _RtcAvatarTile extends StatelessWidget {
@@ -943,6 +933,8 @@ class _RtcAvatarTile extends StatelessWidget {
               !backend.voiceMuted &&
               backend.voiceInputLevel > 0.035);
       return _VoiceTileSurface(
+        backend: backend,
+        participant: participant,
         profile: details,
         avatar: avatar,
         speaking: speaking,
@@ -990,6 +982,9 @@ class _RtcAvatarTile extends StatelessWidget {
                 ),
               ),
             ),
+            if (participant.microphoneMuted ||
+                (participant.userId == backend.userId && backend.voiceMuted))
+              const Positioned(right: 8, bottom: 7, child: VoiceMicMutedIcon()),
           ],
         ),
       );
@@ -999,6 +994,8 @@ class _RtcAvatarTile extends StatelessWidget {
 
 class _RtcVideoTile extends StatefulWidget {
   const _RtcVideoTile({
+    required this.backend,
+    required this.participant,
     required this.stream,
     required this.speaking,
     required this.pinned,
@@ -1006,6 +1003,8 @@ class _RtcVideoTile extends StatefulWidget {
     required this.onFullscreen,
   });
 
+  final ChatBackend backend;
+  final VoiceParticipantSummary participant;
   final RtcMediaStreamSummary stream;
   final bool speaking;
   final bool pinned;
@@ -1050,74 +1049,87 @@ class _RtcVideoTileState extends State<_RtcVideoTile> {
   }
 
   @override
-  Widget build(BuildContext context) => GestureDetector(
-    onTap: widget.onPin,
-    onDoubleTap: widget.onFullscreen,
-    child: Container(
-      margin: const EdgeInsets.all(2),
-      decoration: BoxDecoration(
-        color: Colors.black,
-        border: Border.all(
-          color: widget.speaking
-              ? const Color(0xff76d49b)
-              : context.deltiecord.divider,
-          width: widget.speaking ? 2 : 1,
+  Widget build(BuildContext context) => VoiceParticipantMenuTarget(
+    backend: widget.backend,
+    participant: widget.participant,
+    pinned: widget.pinned,
+    onPin: widget.onPin,
+    onFullscreen: widget.onFullscreen,
+    child: GestureDetector(
+      onTap: widget.onPin,
+      onDoubleTap: widget.onFullscreen,
+      child: Container(
+        margin: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          color: Colors.black,
+          borderRadius: DeltiecordCorners.borderRadius,
         ),
-      ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_ready)
-            webrtc.RTCVideoView(
-              _renderer,
-              mirror: widget.stream.local && !widget.stream.screenShare,
-              objectFit: widget.stream.screenShare
-                  ? webrtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
-                  : webrtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
-            )
-          else
-            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          Positioned(
-            left: 8,
-            bottom: 7,
-            child: DecoratedBox(
-              decoration: const BoxDecoration(color: Color(0xaa111216)),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Text(
-                  '${widget.stream.displayName}${widget.stream.screenShare ? ' · screen' : ''}',
-                  style: const TextStyle(fontSize: DeltiecordTypeScale.normal),
+        foregroundDecoration: voiceTileOutline(context, widget.speaking),
+        clipBehavior: Clip.antiAlias,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            if (_ready)
+              webrtc.RTCVideoView(
+                _renderer,
+                mirror: widget.stream.local && !widget.stream.screenShare,
+                objectFit: widget.stream.screenShare
+                    ? webrtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitContain
+                    : webrtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitCover,
+              )
+            else
+              const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+            Positioned(
+              left: 8,
+              bottom: 7,
+              child: DecoratedBox(
+                decoration: const BoxDecoration(color: Color(0xaa111216)),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 6,
+                    vertical: 3,
+                  ),
+                  child: Text(
+                    '${widget.stream.displayName}${widget.stream.screenShare ? ' · screen' : ''}',
+                    style: const TextStyle(
+                      fontSize: DeltiecordTypeScale.normal,
+                    ),
+                  ),
                 ),
               ),
             ),
-          ),
-          if (widget.pinned)
-            const Positioned(
+            if (widget.pinned)
+              const Positioned(
+                right: 8,
+                top: 8,
+                child: Icon(Icons.push_pin, size: 18),
+              ),
+            if (widget.participant.microphoneMuted ||
+                (widget.stream.local && widget.backend.voiceMuted))
+              const Positioned(left: 8, top: 8, child: VoiceMicMutedIcon()),
+            Positioned(
               right: 8,
-              top: 8,
-              child: Icon(Icons.push_pin, size: 18),
+              bottom: 7,
+              child: IconButton.filledTonal(
+                tooltip: widget.stream.screenShare
+                    ? 'View screen fullscreen'
+                    : 'View fullscreen',
+                visualDensity: VisualDensity.compact,
+                onPressed: widget.onFullscreen,
+                icon: const Icon(Icons.fullscreen, size: 20),
+              ),
             ),
-          Positioned(
-            right: 8,
-            bottom: 7,
-            child: IconButton.filledTonal(
-              tooltip: widget.stream.screenShare
-                  ? 'View screen fullscreen'
-                  : 'View fullscreen',
-              visualDensity: VisualDensity.compact,
-              onPressed: widget.onFullscreen,
-              icon: const Icon(Icons.fullscreen, size: 20),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     ),
   );
 }
 
 class _FullscreenRtcView extends StatefulWidget {
-  const _FullscreenRtcView({required this.stream});
+  const _FullscreenRtcView({required this.backend, required this.stream});
 
+  final ChatBackend backend;
   final RtcMediaStreamSummary stream;
 
   @override
@@ -1154,50 +1166,78 @@ class _FullscreenRtcViewState extends State<_FullscreenRtcView> {
       const SingleActivator(LogicalKeyboardKey.escape): () =>
           Navigator.pop(context),
     },
-    child: Focus(
-      autofocus: true,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          if (_ready)
-            webrtc.RTCVideoView(
-              _renderer,
-              mirror: widget.stream.local && !widget.stream.screenShare,
-              objectFit:
-                  webrtc.RTCVideoViewObjectFit.RTCVideoViewObjectFitContain,
-            )
-          else
-            const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-          Positioned(
-            left: 18,
-            top: 18,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: const Color(0xaa111216),
-                borderRadius: DeltiecordCorners.borderRadius,
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 8,
+    child: ListenableBuilder(
+      listenable: widget.backend,
+      builder: (context, _) {
+        final stream = widget.stream;
+        final participant =
+            widget.backend.rooms
+                .where((room) => room.id == widget.backend.activeVoiceRoomId)
+                .firstOrNull
+                ?.voiceParticipants
+                .where((p) => p.userId == stream.userId)
+                .firstOrNull ??
+            VoiceParticipantSummary(
+              userId: stream.userId,
+              displayName: stream.displayName,
+            );
+        return VoiceParticipantMenuTarget(
+          backend: widget.backend,
+          participant: participant,
+          child: Focus(
+            autofocus: true,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (_ready)
+                  webrtc.RTCVideoView(
+                    _renderer,
+                    mirror: widget.stream.local && !widget.stream.screenShare,
+                    objectFit: webrtc
+                        .RTCVideoViewObjectFit
+                        .RTCVideoViewObjectFitContain,
+                  )
+                else
+                  const Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                Positioned(
+                  left: 18,
+                  top: 18,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xaa111216),
+                      borderRadius: DeltiecordCorners.borderRadius,
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      child: Text(
+                        '${widget.stream.displayName}${widget.stream.screenShare ? ' · screen share' : ''}',
+                      ),
+                    ),
+                  ),
                 ),
-                child: Text(
-                  '${widget.stream.displayName}${widget.stream.screenShare ? ' · screen share' : ''}',
+                Positioned(
+                  right: 18,
+                  top: 18,
+                  child: IconButton.filled(
+                    tooltip: 'Exit fullscreen',
+                    style: IconButton.styleFrom(
+                      foregroundColor: Colors.white,
+                      backgroundColor: const Color(0xcc111216),
+                    ),
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-          Positioned(
-            right: 18,
-            top: 18,
-            child: IconButton.filled(
-              tooltip: 'Exit fullscreen',
-              onPressed: () => Navigator.pop(context),
-              icon: const Icon(Icons.close),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     ),
   );
 }

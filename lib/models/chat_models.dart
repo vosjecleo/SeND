@@ -107,6 +107,7 @@ class AppPreferences {
     this.noiseSuppression = true,
     this.autoGainControl = true,
     this.microphoneVolume = 1,
+    this.microphoneGateThreshold = 0,
     this.outputVolume = 1,
     this.callSound = true,
     this.shareDesktopAudio = false,
@@ -178,6 +179,7 @@ class AppPreferences {
   final bool noiseSuppression;
   final bool autoGainControl;
   final double microphoneVolume;
+  final double microphoneGateThreshold;
   final double outputVolume;
   final bool callSound;
   final bool shareDesktopAudio;
@@ -239,6 +241,7 @@ class AppPreferences {
     bool? noiseSuppression,
     bool? autoGainControl,
     double? microphoneVolume,
+    double? microphoneGateThreshold,
     double? outputVolume,
     bool? callSound,
     bool? shareDesktopAudio,
@@ -313,6 +316,8 @@ class AppPreferences {
     noiseSuppression: noiseSuppression ?? this.noiseSuppression,
     autoGainControl: autoGainControl ?? this.autoGainControl,
     microphoneVolume: microphoneVolume ?? this.microphoneVolume,
+    microphoneGateThreshold:
+        microphoneGateThreshold ?? this.microphoneGateThreshold,
     outputVolume: outputVolume ?? this.outputVolume,
     callSound: callSound ?? this.callSound,
     shareDesktopAudio: shareDesktopAudio ?? this.shareDesktopAudio,
@@ -574,6 +579,7 @@ class VoiceParticipantSummary {
     this.speaking = false,
     this.localVolume = 1,
     this.locallyMuted = false,
+    this.microphoneMuted = false,
   });
 
   final String userId;
@@ -582,6 +588,7 @@ class VoiceParticipantSummary {
   final bool speaking;
   final double localVolume;
   final bool locallyMuted;
+  final bool microphoneMuted;
 }
 
 class RoomSummary {

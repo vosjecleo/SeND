@@ -2,12 +2,138 @@ import 'dart:convert';
 
 import 'package:deltiecord/services/hosted_identity.dart';
 import 'package:deltiecord/ui/hosted_identity_dialog.dart';
+import 'package:deltiecord/ui/hosted_identity_settings.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
+  testWidgets('verified accounts do not see unavailable recovery changes', (
+    tester,
+  ) async {
+    final api = HostedIdentityClient(
+      MockClient((request) async {
+        return http.Response(
+          jsonEncode(
+            request.url.path.endsWith('/policy')
+                ? {
+                    'api_version': 1,
+                    'homeserver': hostedMatrixUrl,
+                    'server_name': 'deltie.net',
+                    'features': {
+                      'existing_account_verification': true,
+                      'email_recovery': false,
+                    },
+                  }
+                : {'verification': 'yivi_verified'},
+          ),
+          200,
+        );
+      }),
+      matrixToken: () => 'synthetic-matrix-token',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HostedIdentitySettings(
+            api: api,
+            userId: '@test:deltie.net',
+            onChanged: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Verified with Yivi'), findsOneWidget);
+    expect(find.text('Change recovery email'), findsNothing);
+  });
+
+  testWidgets('password errors stay in the prompt and retry reaches Yivi', (
+    tester,
+  ) async {
+    var started = 0;
+    var submitted = 0;
+    final api = HostedIdentityClient(
+      MockClient((request) async {
+        switch (request.url.pathSegments.last) {
+          case 'policy':
+            return http.Response(
+              jsonEncode({
+                'api_version': 1,
+                'homeserver': hostedMatrixUrl,
+                'server_name': 'deltie.net',
+                'features': {'existing_account_verification': true},
+                'yivi_sources': ['brp'],
+              }),
+              200,
+            );
+          case 'verification':
+            return http.Response('{"verification":"unverified"}', 200);
+          case 'reauth':
+            final body = jsonDecode(request.body) as Map;
+            if (body['auth'] case final Map auth) {
+              submitted++;
+              expect(auth['session'], 'uia-$started');
+              if (submitted == 1) {
+                return http.Response('{"errcode":"M_REAUTH_REQUIRED"}', 401);
+              }
+              return http.Response('{"reauth_token":"fresh-auth"}', 201);
+            }
+            started++;
+            return http.Response(
+              jsonEncode({
+                'errcode': 'M_REAUTH_REQUIRED',
+                'session': 'uia-$started',
+                'flows': [
+                  {
+                    'stages': ['m.login.password'],
+                  },
+                ],
+              }),
+              401,
+            );
+          case 'sessions':
+            expect(request.headers['x-send-reauth-token'], 'fresh-auth');
+            return http.Response('{"errcode":"M_TEMPORARY_UNAVAILABLE"}', 503);
+          default:
+            fail('Unexpected route');
+        }
+      }),
+      matrixToken: () => 'synthetic-matrix-token',
+    );
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: HostedIdentitySettings(
+            api: api,
+            userId: '@test:deltie.net',
+            onChanged: () {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Verify with Yivi'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'wrong');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Check your password or sign in again.'), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'right');
+    await tester.tap(find.text('Continue'));
+    await tester.pumpAndSettle();
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Continue to Yivi'), findsOneWidget);
+    await tester.tap(find.text('Continue to Yivi'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('This service is unavailable right now. Try again later.'),
+      findsOneWidget,
+    );
+  });
+
   testWidgets('verification sends the selected card type to the API', (
     tester,
   ) async {

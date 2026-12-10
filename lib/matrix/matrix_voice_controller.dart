@@ -8,6 +8,7 @@ import '../models/chat_models.dart';
 import '../models/rtc_connectivity.dart';
 import '../services/app_sounds.dart';
 import '../services/screen_capture_service.dart';
+import '../services/rtc_audio_controls.dart';
 import 'rtc/rtc_protocol.dart';
 import 'rtc/rtc_matrix_client.dart';
 import 'rtc/rtc_transport_api.dart';
@@ -159,7 +160,14 @@ class MatrixVoiceController extends ChangeNotifier {
   bool get screenSharing => _session?.screenSharing ?? false;
   double get inputLevel => _muted ? 0 : _session?.inputLevel ?? 0;
   String? get error => _error ?? _session?.error;
-  String? get activeSpeakerUserId => _session?.activeSpeakerUserId;
+  bool participantSpeaking(String userId) =>
+      _session?.speakingUsers.contains(userId) ?? false;
+  bool participantMicrophoneMuted(String userId) =>
+      _session?.microphoneMutedFor(userId) ?? false;
+  double participantStreamVolume(String userId) =>
+      _session?.streamVolumes[userId] ?? 1;
+  void setParticipantStreamVolume(String userId, double volume) =>
+      _session?.setStreamVolume(userId, volume);
   List<AudioInputSummary> get audioInputs => _audioInputs;
   List<RtcDeviceSummary> get audioOutputs => _audioOutputs;
   List<RtcDeviceSummary> get cameras => _cameras;
@@ -576,7 +584,27 @@ class MatrixVoiceController extends ChangeNotifier {
     if (!_disposed) notifyListeners();
   }
 
-  Future<void> setScreenSharing(bool enabled) async {
+  ScreenShareQuality _screenQuality = const ScreenShareQuality();
+  ({int height, int fps}) get screenShareQuality =>
+      (height: _screenQuality.height, fps: _screenQuality.fps);
+
+  Future<bool> updateScreenShareQuality(int height, int fps) async {
+    final session = _session;
+    if (session == null || !screenSharing) return false;
+    final quality = ScreenShareQuality(height: height, fps: fps).validated;
+    if (!await session.applyScreenShareQuality(quality)) return false;
+    _screenQuality = quality;
+    if (!_disposed) notifyListeners();
+    return true;
+  }
+
+  Future<void> setScreenSharing(
+    bool enabled, {
+    bool? withAudio,
+    int? height,
+    int? fps,
+    String? sourceId,
+  }) async {
     final session = _session;
     if (_disposed ||
         session == null ||
@@ -589,9 +617,27 @@ class MatrixVoiceController extends ChangeNotifier {
     try {
       if (enabled && !await ScreenCaptureService.prepare()) return;
       if (_disposed || !identical(session, _session)) return;
-      await session.setScreenSharing(enabled);
+      final audio = withAudio ?? _preferences.shareDesktopAudio;
+      if (enabled) {
+        _screenQuality = ScreenShareQuality(
+          height: height ?? _screenQuality.height,
+          fps: fps ?? _screenQuality.fps,
+        ).validated;
+      }
+      await session.setScreenSharing(
+        enabled,
+        withAudio: audio,
+        quality: _screenQuality,
+        sourceId: sourceId,
+      );
+      if (enabled && audio && session.screenSharing && !session.sharingAudio) {
+        _error =
+            'Screen shared without audio. Check the source picker and system audio support.';
+      }
     } catch (exception) {
-      _error = friendlyError(exception);
+      _error = exception.toString().toLowerCase().contains('source not found')
+          ? 'That screen or window is no longer available. Choose it again.'
+          : friendlyError(exception);
     } finally {
       _changingScreenShare = false;
       if (!screenSharing) await ScreenCaptureService.stop();

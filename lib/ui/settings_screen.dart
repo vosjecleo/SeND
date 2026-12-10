@@ -13,6 +13,7 @@ import '../services/app_sounds.dart';
 import '../services/browser_lifecycle.dart' as browser;
 import '../services/browser_push_previews.dart';
 import '../services/microphone_test.dart';
+import 'voice_control_island.dart' show VoiceAudioProcessingControls;
 import '../services/link_preview_policy.dart';
 import '../services/secret_redaction.dart';
 import '../services/unified_push.dart';
@@ -737,31 +738,10 @@ class _SettingsScreenState extends State<_SettingsScreen> {
           backend.preferences.copyWith(outputVolume: value),
         ),
       ),
-      SwitchListTile(
+      VoiceAudioProcessingControls(
+        backend: backend,
+        showDescriptions: true,
         contentPadding: EdgeInsets.zero,
-        title: const Text('Echo cancellation'),
-        subtitle: const Text('Reduce feedback from speakers into your mic.'),
-        value: backend.preferences.echoCancellation,
-        onChanged: (value) => backend.updatePreferences(
-          backend.preferences.copyWith(echoCancellation: value),
-        ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Background noise suppression'),
-        subtitle: const Text('Filter steady room and equipment noise.'),
-        value: backend.preferences.noiseSuppression,
-        onChanged: (value) => backend.updatePreferences(
-          backend.preferences.copyWith(noiseSuppression: value),
-        ),
-      ),
-      SwitchListTile(
-        contentPadding: EdgeInsets.zero,
-        title: const Text('Automatic microphone gain'),
-        value: backend.preferences.autoGainControl,
-        onChanged: (value) => backend.updatePreferences(
-          backend.preferences.copyWith(autoGainControl: value),
-        ),
       ),
       ...[
         SwitchListTile(

@@ -354,7 +354,6 @@ class _DetailsMember extends StatelessWidget {
                       userId: member.userId,
                       presence: member.presence,
                       status: member.statusMessage,
-                      reserveLine: true,
                     ),
                   ],
                 ),
